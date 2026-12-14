@@ -374,7 +374,8 @@ class _CinemaDnaContent extends StatelessWidget {
                   _StatPill(label: '${profile.watchedCount} Watched'),
                   if (profile.averageRating != null)
                     _StatPill(
-                      label: 'Avg ${profile.averageRating!.toStringAsFixed(1)}★',
+                      label:
+                          'Avg ${profile.averageRating!.toStringAsFixed(1)}★',
                     ),
                   if (profile.topDecade != null)
                     _StatPill(label: 'Era: ${profile.topDecade}'),
@@ -418,7 +419,7 @@ class _CinemaDnaContent extends StatelessWidget {
               spot: spot,
               isSaved:
                   spot.movie != null &&
-                  watchlistState.findById(spot.movie!.id) != null,
+                  watchlistState.findById(spot.movie!.mediaKey) != null,
               onOpenMovie: spot.movie == null
                   ? null
                   : () {
@@ -642,9 +643,7 @@ class _BlindSpotTile extends StatelessWidget {
                   isSaved
                       ? Icons.bookmark_rounded
                       : Icons.bookmark_add_outlined,
-                  color: isSaved
-                      ? AppColors.pacificBlue
-                      : AppColors.khakiBeige,
+                  color: isSaved ? AppColors.pacificBlue : AppColors.khakiBeige,
                   size: 20,
                 ),
               ),

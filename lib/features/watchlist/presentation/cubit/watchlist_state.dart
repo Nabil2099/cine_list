@@ -60,7 +60,7 @@ class WatchlistState extends Equatable {
     final selected = selectedCollection;
     final collectionFiltered = selected == null
         ? base
-        : base.where((m) => selected.containsMovie(m.movieId)).toList();
+        : base.where((m) => selected.containsMovie(m.mediaKey)).toList();
 
     final query = searchQuery.trim().toLowerCase();
     final filtered = query.isEmpty
@@ -114,7 +114,7 @@ class WatchlistState extends Equatable {
 
   WatchlistMovieModel? findById(int movieId) {
     for (final movie in movies) {
-      if (movie.movieId == movieId) return movie;
+      if (movie.mediaKey == movieId) return movie;
     }
     return null;
   }

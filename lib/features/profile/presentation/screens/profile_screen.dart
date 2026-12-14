@@ -14,6 +14,8 @@ import '../../../community/presentation/widgets/edit_profile_dialog.dart';
 import '../../../community/presentation/widgets/follow_list_sheet.dart';
 import '../../../community/presentation/widgets/user_avatar_widget.dart';
 import '../../../watchlist/presentation/cubit/watchlist_cubit.dart';
+import '../widgets/karma_rank_card.dart';
+import '../widgets/stat_box.dart';
 
 /// Full user profile screen with photo upload, cinema stats, recent reviews,
 /// and account/security actions.
@@ -282,7 +284,7 @@ class ProfileScreen extends StatelessWidget {
 
                 const SizedBox(height: 20),
 
-                _KarmaRankCard(profile: profile),
+                KarmaRankCard(profile: profile),
 
                 const SizedBox(height: 20),
 
@@ -305,25 +307,25 @@ class ProfileScreen extends StatelessWidget {
                 const SizedBox(height: 10),
                 Row(
                   children: [
-                    _StatBox(
+                    StatBox(
                       value: '${watchlistState.movies.length}',
                       label: 'Saved',
                       color: AppColors.pacificBlue,
                     ),
                     const SizedBox(width: 10),
-                    _StatBox(
+                    StatBox(
                       value: '${watchlistState.watchedMovies.length}',
                       label: 'Watched',
                       color: AppColors.khakiBeige,
                     ),
                     const SizedBox(width: 10),
-                    _StatBox(
+                    StatBox(
                       value: '${hoursWatched}h',
                       label: 'Hours',
                       color: AppColors.softPeriwinkle,
                     ),
                     const SizedBox(width: 10),
-                    _StatBox(
+                    StatBox(
                       value: '${myReviews.length}',
                       label: 'Reviews',
                       color: AppColors.success,
@@ -509,146 +511,6 @@ class ProfileScreen extends StatelessWidget {
             ),
           ),
         ),
-      ),
-    );
-  }
-}
-
-class _StatBox extends StatelessWidget {
-  const _StatBox({
-    required this.value,
-    required this.label,
-    required this.color,
-  });
-
-  final String value;
-  final String label;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) {
-    return Expanded(
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 8),
-        decoration: BoxDecoration(
-          color: AppColors.surfaceCard,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: AppColors.surfaceBorder),
-        ),
-        child: Column(
-          children: [
-            Text(
-              value,
-              style: TextStyle(
-                color: color,
-                fontSize: 18,
-                fontWeight: FontWeight.w800,
-              ),
-            ),
-            const SizedBox(height: 4),
-            Text(
-              label,
-              style: const TextStyle(
-                color: AppColors.textSecondary,
-                fontSize: 11.5,
-                fontWeight: FontWeight.w500,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _KarmaRankCard extends StatelessWidget {
-  const _KarmaRankCard({required this.profile});
-
-  final UserProfileModel profile;
-
-  @override
-  Widget build(BuildContext context) {
-    final tier = profile.tier;
-    final next = tier.nextTier;
-    final progress = tier.progressToNext(profile.reputation);
-
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: AppColors.surfaceCard,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: tier.color.withValues(alpha: 0.4)),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Container(
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(
-                  color: tier.color.withValues(alpha: 0.16),
-                  shape: BoxShape.circle,
-                ),
-                child: Icon(tier.icon, color: tier.color, size: 20),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      'Rank: ${tier.label}',
-                      style: TextStyle(
-                        color: tier.color,
-                        fontSize: 15.5,
-                        fontWeight: FontWeight.w800,
-                      ),
-                    ),
-                    Text(
-                      next == null
-                          ? 'Highest CineList rank unlocked!'
-                          : '${next.minPoints - profile.reputation} pts to ${next.label}',
-                      style: const TextStyle(
-                        color: AppColors.textSecondary,
-                        fontSize: 12,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 5,
-                ),
-                decoration: BoxDecoration(
-                  color: AppColors.surfaceElevated,
-                  borderRadius: BorderRadius.circular(999),
-                  border: Border.all(color: AppColors.surfaceBorder),
-                ),
-                child: Text(
-                  '${profile.reputation} Karma',
-                  style: const TextStyle(
-                    color: AppColors.textPrimary,
-                    fontSize: 12.5,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 12),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(999),
-            child: LinearProgressIndicator(
-              value: progress,
-              minHeight: 7,
-              backgroundColor: AppColors.surfaceElevated,
-              color: tier.color,
-            ),
-          ),
-        ],
       ),
     );
   }

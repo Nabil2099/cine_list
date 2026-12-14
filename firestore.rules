@@ -29,6 +29,27 @@ service cloud.firestore {
         && !exists(/databases/$(database)/documents/banned_users/$(request.auth.uid));
     }
 
+    function mediaId(data) {
+      return (data.get('mediaType', 'movie') == 'tv' ? 'tv_' : '') + string(data.movieId);
+    }
+
+    // Accept only set changes involving the authenticated user, without duplicates.
+    function ownMembership(before, after) {
+      return before is list && after is list
+        && after.size() == after.toSet().size()
+        && after.toSet().difference(before.toSet()).hasOnly([request.auth.uid])
+        && before.toSet().difference(after.toSet()).hasOnly([request.auth.uid]);
+    }
+
+    function validReactions() {
+      let likes = request.resource.data.get('likedBy', []);
+      let dislikes = request.resource.data.get('dislikedBy', []);
+      return request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likedBy', 'dislikedBy'])
+        && ownMembership(resource.data.get('likedBy', []), likes)
+        && ownMembership(resource.data.get('dislikedBy', []), dislikes)
+        && !(request.auth.uid in likes && request.auth.uid in dislikes);
+    }
+
     function isValidStatus(status) {
       return status == 'want_to_watch' || status == 'watched';
     }
@@ -42,7 +63,8 @@ service cloud.firestore {
           'addedAt'
         ])
         && data.movieId is int
-        && string(data.movieId) == movieId
+        && data.movieId > 0 && data.get('mediaType', 'movie') in ['movie','tv']
+        && mediaId(data) == movieId
         && data.title is string
         && data.title.size() > 0
         && data.title.size() <= 300
@@ -61,7 +83,8 @@ service cloud.firestore {
     }
 
     function isValidUserProfile(data) {
-      return data.keys().hasAll(['displayName', 'bio', 'avatarKey', 'updatedAt'])
+      return data.keys().hasOnly(['displayName','bio','avatarKey','updatedAt','photoBase64','reputation','followingUids'])
+        && data.keys().hasAll(['displayName', 'bio', 'avatarKey', 'updatedAt'])
         && data.displayName is string
         && data.displayName.size() > 0
         && data.displayName.size() <= 40
@@ -87,10 +110,11 @@ service cloud.firestore {
         ])
         && data.movieId is int
         && data.movieTitle is string
-        && data.movieTitle.size() > 0
+        && data.movieTitle.size() > 0 && data.movieTitle.size() <= 300
+        && (data.get('posterPath', null) == null || data.posterPath is string)
         && data.uid == request.auth.uid
         && data.authorName is string
-        && data.authorName.size() > 0
+        && data.authorName.size() > 0 && data.authorName.size() <= 80
         && data.authorAvatarKey is string
         && data.rating is int
         && data.rating >= 1
@@ -105,29 +129,21 @@ service cloud.firestore {
 
     match /users/{uid} {
       allow read: if true;
-      allow create: if isOwner(uid) && isNotBanned() && isValidUserProfile(request.resource.data);
-      allow update: if (
-        isOwner(uid)
-        && isNotBanned()
-        && isValidUserProfile(request.resource.data)
-        && (
-          !('reputation' in request.resource.data)
-          || request.resource.data.reputation <= resource.data.get('reputation', 0) + 5
-        )
-      ) || (
-        isSignedIn()
-        && isNotBanned()
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reputation'])
-        && request.resource.data.reputation is int
-        && request.resource.data.reputation >= 0
-        && math.abs(request.resource.data.reputation - resource.data.get('reputation', 0)) <= 15
-      );
+      allow create: if isOwner(uid) && isNotBanned() && isValidUserProfile(request.resource.data)
+        && request.resource.data.get('reputation', 0) == 0;
+      allow update: if isOwner(uid) && isNotBanned() && isValidUserProfile(request.resource.data)
+        && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['reputation']);
       allow delete: if isAdmin();
+
+      match /private/{preferenceId} {
+        allow read, write: if isOwner(uid);
+      }
 
       match /watchlist/{movieId} {
         allow read: if isOwner(uid);
         allow create, update: if isOwner(uid)
-          && isValidWatchlistMovie(request.resource.data, movieId);
+          && isValidWatchlistMovie(request.resource.data, movieId)
+          && (resource == null || resource.data.get('mediaType','movie') == request.resource.data.get('mediaType','movie'));
         allow delete: if isOwner(uid);
       }
 
@@ -147,21 +163,25 @@ service cloud.firestore {
         allow update: if isOwner(uid)
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['isRead'])
           && request.resource.data.isRead is bool;
-        allow create: if isSignedIn()
-          && isNotBanned()
-          && request.resource.data.actorUid == request.auth.uid
-          && request.resource.data.type in ['like', 'reply', 'follow']
-          && request.resource.data.createdAt is timestamp;
+        allow create: if false;
       }
     }
 
     match /reviews/{reviewId} {
       allow read: if true;
-      allow create: if isSignedIn() && isNotBanned() && isValidReview(request.resource.data);
-      allow update: if isSignedIn() && isNotBanned() && (
-        isValidReview(request.resource.data)
-        || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likedBy', 'dislikedBy'])
-        || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['replyCount'])
+      allow create: if isNotBanned() && isValidReview(request.resource.data)
+        && request.resource.data.keys().hasOnly(['movieId','movieTitle','posterPath','uid','authorName','authorAvatarKey','rating','comment','createdAt','hasSpoilers','mediaType','likedBy','dislikedBy'])
+        && request.resource.data.movieId > 0
+        && request.resource.data.get('mediaType','movie') in ['movie','tv']
+        && reviewId == mediaId(request.resource.data) + '_' + request.auth.uid
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.get('likedBy', []) == []
+        && request.resource.data.get('dislikedBy', []) == [];
+      allow update: if isNotBanned() && (
+        (resource.data.uid == request.auth.uid
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['rating','comment','hasSpoilers'])
+          && isValidReview(request.resource.data))
+        || validReactions()
       );
       allow delete: if isSignedIn() && (resource.data.uid == request.auth.uid || isStaff());
 
@@ -170,6 +190,10 @@ service cloud.firestore {
         allow create: if isSignedIn()
           && isNotBanned()
           && request.resource.data.uid == request.auth.uid
+          && exists(/databases/$(database)/documents/reviews/$(reviewId))
+          && request.resource.data.keys().hasOnly(['uid','authorName','authorAvatarKey','text','createdAt'])
+          && request.resource.data.authorName is string && request.resource.data.authorAvatarKey is string
+          && request.resource.data.createdAt == request.time
           && request.resource.data.text is string
           && request.resource.data.text.size() >= 1
           && request.resource.data.text.size() <= 300;
@@ -178,9 +202,24 @@ service cloud.firestore {
     }
 
     match /reports/{reportId} {
+      function matchesReview(data) {
+        let review = get(/databases/$(database)/documents/reviews/$(data.reviewId)).data;
+        return data.reportedUid == review.uid
+          && data.reportedAuthorName == review.authorName
+          && data.movieTitle == review.movieTitle
+          && data.reviewComment == review.comment;
+      }
+
       allow create: if isSignedIn()
         && isNotBanned()
+        && request.resource.data.keys().hasOnly(['reviewId','reportedUid','reportedAuthorName','movieTitle','reviewComment','reporterUid','reason','details','createdAt','status'])
         && request.resource.data.reporterUid == request.auth.uid
+        && request.resource.data.reviewId is string
+        && reportId == request.resource.data.reviewId + '_' + request.auth.uid
+        && request.resource.data.status == 'pending'
+        && request.resource.data.createdAt == request.time
+        && request.resource.data.details is string && request.resource.data.details.size() <= 250
+        && matchesReview(request.resource.data)
         && request.resource.data.reason in ['sexual_harassment', 'hate_speech', 'child_abuse'];
       allow read, update, delete: if isStaff();
     }
@@ -223,17 +262,21 @@ service cloud.firestore {
 
     match /community_lists/{listId} {
       allow read: if true;
-      allow create: if isSignedIn()
-        && isNotBanned()
-        && request.resource.data.authorUid == request.auth.uid
-        && request.resource.data.title is string
-        && request.resource.data.title.size() > 0
-        && request.resource.data.title.size() <= 60
-        && request.resource.data.movies is list
-        && request.resource.data.movies.size() > 0;
-      allow update: if isSignedIn() && isNotBanned() && (
-        resource.data.authorUid == request.auth.uid
-        || request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likedBy'])
+      function validList(data) {
+        return data.keys().hasOnly(['collectionId','title','description','authorUid','authorName','authorAvatarKey','movies','likedBy','createdAt'])
+          && data.title is string && data.title.size() > 0 && data.title.size() <= 60
+          && (!('collectionId' in data) || data.collectionId is string)
+          && data.description is string && data.description.size() <= 600
+          && data.authorName is string && data.authorAvatarKey is string
+          && data.createdAt is timestamp && data.movies is list && data.movies.size() > 0;
+      }
+      allow create: if isNotBanned() && request.resource.data.authorUid == request.auth.uid
+        && validList(request.resource.data) && request.resource.data.likedBy == [];
+      allow update: if isNotBanned() && (
+        (resource.data.authorUid == request.auth.uid && validList(request.resource.data)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['movies','title','description','authorName','authorAvatarKey']))
+        || (request.resource.data.diff(resource.data).affectedKeys().hasOnly(['likedBy'])
+          && ownMembership(resource.data.get('likedBy', []),request.resource.data.likedBy))
       );
       allow delete: if isSignedIn() && (resource.data.authorUid == request.auth.uid || isStaff());
     }
@@ -245,7 +288,8 @@ service cloud.firestore {
         isSignedIn()
         && isNotBanned()
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['participantUids'])
-        && request.resource.data.participantUids.hasAll(resource.data.participantUids)
+        && !(request.auth.uid in resource.data.participantUids)
+        && ownMembership(resource.data.participantUids,request.resource.data.participantUids)
         && request.resource.data.participantUids.size() == resource.data.participantUids.size() + 1
         && request.auth.uid in request.resource.data.participantUids
       );

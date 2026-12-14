@@ -198,7 +198,13 @@ class AppRouter {
             routes: [
               GoRoute(
                 path: '/ai',
-                builder: (context, state) => const AiChatScreen(),
+                builder: (context, state) => AiChatScreen(
+                  key: ValueKey(
+                    context.select<AuthCubit, String?>(
+                      (bloc) => bloc.state.user?.uid,
+                    ),
+                  ),
+                ),
               ),
             ],
           ),

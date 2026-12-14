@@ -20,8 +20,9 @@ class WatchlistCubit extends Cubit<WatchlistState> {
   StreamSubscription<List<WatchlistCollectionModel>>? _collectionsSubscription;
   String? _currentUid;
 
-  void bindUser(String? uid) {
-    if (uid == _currentUid && _subscription != null) return;
+  void retry() => bindUser(_currentUid, force: true);
+  void bindUser(String? uid, {bool force = false}) {
+    if (!force && uid == _currentUid && _subscription != null) return;
     _subscription?.cancel();
     _subscription = null;
     _collectionsSubscription?.cancel();
@@ -33,14 +34,7 @@ class WatchlistCubit extends Cubit<WatchlistState> {
       return;
     }
 
-    emit(
-      state.copyWith(
-        status: WatchlistLoadStatus.loading,
-        clearError: true,
-        clearFeedback: true,
-      ),
-    );
-
+    emit(const WatchlistState(status: WatchlistLoadStatus.loading));
     _subscription = _repository
         .watchWatchlist(uid)
         .listen(
@@ -66,11 +60,20 @@ class WatchlistCubit extends Cubit<WatchlistState> {
           },
         );
 
-    _collectionsSubscription = _repository.watchCollections(uid).listen((
-      collections,
-    ) {
-      emit(state.copyWith(collections: collections));
-    }, onError: (_) {});
+    _collectionsSubscription = _repository
+        .watchCollections(uid)
+        .listen(
+          (collections) {
+            emit(state.copyWith(collections: collections));
+          },
+          onError: (Object error) {
+            emit(
+              state.copyWith(
+                errorMessage: "Could not sync collections. Please retry.",
+              ),
+            );
+          },
+        );
   }
 
   void selectTab(WatchlistFilterStatus tab) {
@@ -140,12 +143,12 @@ class WatchlistCubit extends Cubit<WatchlistState> {
   ) async {
     final uid = _currentUid;
     if (uid == null) return;
-    final currentlyIn = collection.containsMovie(movie.movieId);
+    final currentlyIn = collection.containsMovie(movie.mediaKey);
     try {
       await _repository.toggleMovieInCollection(
         uid: uid,
         collectionId: collection.id,
-        movieId: movie.movieId,
+        movieId: movie.mediaKey,
         currentlyInCollection: currentlyIn,
       );
     } on AppException catch (e) {
@@ -163,7 +166,8 @@ class WatchlistCubit extends Cubit<WatchlistState> {
       return;
     }
 
-    _setMutating(movie.id, true);
+    if (state.isMutating(movie.mediaKey)) return;
+    _setMutating(movie.mediaKey, true);
     try {
       final item = WatchlistMovieModel.fromMovieSummary(movie, status: status);
       await _repository.saveMovie(uid, item);
@@ -176,25 +180,27 @@ class WatchlistCubit extends Cubit<WatchlistState> {
     } on AppException catch (e) {
       emit(state.copyWith(errorMessage: e.message));
     } finally {
-      _setMutating(movie.id, false);
+      _setMutating(movie.mediaKey, false);
     }
   }
 
-  Future<void> toggleWatchedStatus(WatchlistMovieModel movie) async {
+  Future<bool> toggleWatchedStatus(WatchlistMovieModel movie) async {
     final uid = _currentUid;
-    if (uid == null) return;
+    if (uid == null) return false;
 
     final nextStatus = movie.isWatched
         ? WatchlistFilterStatus.wantToWatch
         : WatchlistFilterStatus.watched;
 
-    _setMutating(movie.movieId, true);
+    if (state.isMutating(movie.mediaKey)) return false;
+    _setMutating(movie.mediaKey, true);
     try {
       await _repository.updateStatus(
         uid: uid,
-        movieId: movie.movieId,
+        movieId: movie.mediaKey,
         status: nextStatus,
       );
+      if (isClosed || _currentUid != uid) return false;
       emit(
         state.copyWith(
           feedbackMessage: nextStatus == WatchlistFilterStatus.watched
@@ -203,16 +209,19 @@ class WatchlistCubit extends Cubit<WatchlistState> {
           clearError: true,
         ),
       );
+      return true;
     } on AppException catch (e) {
+      if (isClosed || _currentUid != uid) return false;
       emit(state.copyWith(errorMessage: e.message));
+      return false;
     } finally {
-      _setMutating(movie.movieId, false);
+      if (!isClosed && _currentUid == uid) _setMutating(movie.mediaKey, false);
     }
   }
 
   /// Marks [movie] as Watched (creating the watchlist entry directly if unsaved)
   /// and optionally updates its personal rating, note, and runtime.
-  Future<void> logWatchedMovie(
+  Future<bool> logWatchedMovie(
     MovieSummary movie, {
     int? runtimeMinutes,
     int? userRating,
@@ -224,12 +233,13 @@ class WatchlistCubit extends Cubit<WatchlistState> {
       emit(
         state.copyWith(errorMessage: 'Please sign in to log watched movies.'),
       );
-      return;
+      return false;
     }
 
-    _setMutating(movie.id, true);
+    if (state.isMutating(movie.mediaKey)) return false;
+    _setMutating(movie.mediaKey, true);
     try {
-      final existing = state.findById(movie.id);
+      final existing = state.findById(movie.mediaKey);
       if (existing == null) {
         final item = WatchlistMovieModel.fromMovieSummary(
           movie,
@@ -245,12 +255,13 @@ class WatchlistCubit extends Cubit<WatchlistState> {
       } else {
         await _repository.markWatchedWithReview(
           uid: uid,
-          movieId: movie.id,
+          movieId: movie.mediaKey,
           userRating: updateReviewFields ? userRating : existing.userRating,
           userNote: updateReviewFields ? userNote : existing.userNote,
           runtimeMinutes: runtimeMinutes ?? existing.runtimeMinutes,
         );
       }
+      if (isClosed || _currentUid != uid) return false;
       emit(
         state.copyWith(
           feedbackMessage: updateReviewFields
@@ -259,10 +270,13 @@ class WatchlistCubit extends Cubit<WatchlistState> {
           clearError: true,
         ),
       );
+      return true;
     } on AppException catch (e) {
+      if (isClosed || _currentUid != uid) return false;
       emit(state.copyWith(errorMessage: e.message));
+      return false;
     } finally {
-      _setMutating(movie.id, false);
+      if (!isClosed && _currentUid == uid) _setMutating(movie.mediaKey, false);
     }
   }
 
@@ -275,6 +289,7 @@ class WatchlistCubit extends Cubit<WatchlistState> {
     final uid = _currentUid;
     if (uid == null) return;
 
+    if (state.isMutating(movieId)) return;
     _setMutating(movieId, true);
     try {
       await _repository.updateReview(
@@ -304,18 +319,20 @@ class WatchlistCubit extends Cubit<WatchlistState> {
     if (nextUpNext && state.upNextCount >= maxUpNextMovies) {
       emit(
         state.copyWith(
-          feedbackMessage: 'Up Next queue is full (max $maxUpNextMovies movies).',
+          feedbackMessage:
+              'Up Next queue is full (max $maxUpNextMovies movies).',
           clearError: true,
         ),
       );
       return;
     }
 
-    _setMutating(movie.movieId, true);
+    if (state.isMutating(movie.mediaKey)) return;
+    _setMutating(movie.mediaKey, true);
     try {
       await _repository.toggleUpNext(
         uid: uid,
-        movieId: movie.movieId,
+        movieId: movie.mediaKey,
         isUpNext: nextUpNext,
       );
       emit(
@@ -329,7 +346,7 @@ class WatchlistCubit extends Cubit<WatchlistState> {
     } on AppException catch (e) {
       emit(state.copyWith(errorMessage: e.message));
     } finally {
-      _setMutating(movie.movieId, false);
+      _setMutating(movie.mediaKey, false);
     }
   }
 
@@ -338,11 +355,12 @@ class WatchlistCubit extends Cubit<WatchlistState> {
     if (uid == null) return;
 
     final nextCount = movie.rewatchCount + 1;
-    _setMutating(movie.movieId, true);
+    if (state.isMutating(movie.mediaKey)) return;
+    _setMutating(movie.mediaKey, true);
     try {
       await _repository.incrementRewatch(
         uid: uid,
-        movieId: movie.movieId,
+        movieId: movie.mediaKey,
         nextCount: nextCount,
       );
       emit(
@@ -354,7 +372,7 @@ class WatchlistCubit extends Cubit<WatchlistState> {
     } on AppException catch (e) {
       emit(state.copyWith(errorMessage: e.message));
     } finally {
-      _setMutating(movie.movieId, false);
+      _setMutating(movie.mediaKey, false);
     }
   }
 
@@ -371,7 +389,9 @@ class WatchlistCubit extends Cubit<WatchlistState> {
         .map((c) => c.name.trim().toLowerCase())
         .toSet();
     final baseName = title.trim().isEmpty ? 'Imported List' : title.trim();
-    var targetName = baseName.length > 40 ? baseName.substring(0, 40) : baseName;
+    var targetName = baseName.length > 40
+        ? baseName.substring(0, 40)
+        : baseName;
     if (existingNames.contains(targetName.toLowerCase())) {
       const suffix = ' (Copy)';
       final maxBase = 40 - suffix.length;
@@ -381,12 +401,12 @@ class WatchlistCubit extends Cubit<WatchlistState> {
       targetName = '$prefix$suffix';
     }
 
-    final savedIds = state.movies.map((m) => m.movieId).toSet();
+    final savedIds = state.movies.map((m) => m.mediaKey).toSet();
     final toSave = movies
-        .where((m) => !savedIds.contains(m.id))
+        .where((m) => !savedIds.contains(m.mediaKey))
         .map((m) => WatchlistMovieModel.fromMovieSummary(m))
         .toList();
-    final allIds = movies.map((m) => m.id).toSet().toList();
+    final allIds = movies.map((m) => m.mediaKey).toSet().toList();
 
     try {
       final id = await _repository.cloneCollectionWithMovies(
@@ -415,6 +435,7 @@ class WatchlistCubit extends Cubit<WatchlistState> {
     final uid = _currentUid;
     if (uid == null) return;
 
+    if (state.isMutating(movieId)) return;
     _setMutating(movieId, true);
     try {
       await _repository.removeMovie(uid: uid, movieId: movieId);

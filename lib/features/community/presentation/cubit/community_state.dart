@@ -1,5 +1,6 @@
 import 'package:equatable/equatable.dart';
 
+import '../../../../shared/models/movie_summary.dart';
 import '../../data/models/app_notification_model.dart';
 import '../../data/models/community_movie_spotlight.dart';
 import '../../data/models/community_poll_model.dart';
@@ -137,7 +138,7 @@ class CommunityState extends Equatable {
     int movieId, {
     bool sortByCurated = true,
   }) {
-    final list = reviews.where((r) => r.movieId == movieId).toList();
+    final list = reviews.where((r) => r.mediaKey == movieId).toList();
     if (list.length <= 1) return list;
 
     if (sortByCurated) {
@@ -178,9 +179,9 @@ class CommunityState extends Equatable {
 
     for (final r in reviews) {
       if (r.movieId <= 0) continue;
-      final existing = buckets[r.movieId];
+      final existing = buckets[r.mediaKey];
       if (existing == null) {
-        buckets[r.movieId] = (
+        buckets[r.mediaKey] = (
           title: r.movieTitle,
           posterPath: r.posterPath,
           sumRating: r.rating,
@@ -189,7 +190,7 @@ class CommunityState extends Equatable {
           latest: r.createdAt,
         );
       } else {
-        buckets[r.movieId] = (
+        buckets[r.mediaKey] = (
           title: existing.title,
           posterPath: existing.posterPath ?? r.posterPath,
           sumRating: existing.sumRating + r.rating,
@@ -202,17 +203,17 @@ class CommunityState extends Equatable {
       }
     }
 
-    final scored =
-        <({CommunityMovieSpotlight spotlight, double rankScore})>[];
+    final scored = <({CommunityMovieSpotlight spotlight, double rankScore})>[];
     for (final entry in buckets.entries) {
       final v = entry.value;
       final avg = v.sumRating / v.count;
       // Prior of 3.5 across 2 virtual votes + mild engagement tie-breaker.
-      final bayesian = ((v.sumRating + 7.0) / (v.count + 2.0)) +
-          (v.totalLikes * 0.02);
+      final bayesian =
+          ((v.sumRating + 7.0) / (v.count + 2.0)) + (v.totalLikes * 0.02);
       scored.add((
         spotlight: CommunityMovieSpotlight(
-          movieId: entry.key,
+          movieId: entry.key.abs(),
+          mediaType: mediaFromKey(entry.key).type,
           movieTitle: v.title,
           posterPath: v.posterPath,
           averageRating: avg,
@@ -259,7 +260,7 @@ class CommunityState extends Equatable {
     final picked = <MovieReviewModel>[];
     final seenMovies = <int>{};
     for (final r in pool) {
-      if (seenMovies.add(r.movieId)) {
+      if (seenMovies.add(r.mediaKey)) {
         picked.add(r);
         if (picked.length == 3) return picked;
       }

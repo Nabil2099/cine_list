@@ -4,7 +4,7 @@ import 'package:flutter_bloc/flutter_bloc.dart';
 import '../../../../core/error/app_exception.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/widgets/auth_gate.dart';
-import '../../data/models/app_notification_model.dart';
+import '../../../../core/widgets/retryable_stream_builder.dart';
 import '../../data/models/movie_review_model.dart';
 import '../../data/models/review_comment_model.dart';
 import '../../data/repositories/community_repository.dart';
@@ -75,21 +75,6 @@ class _ReviewRepliesSheetState extends State<ReviewRepliesSheet> {
           authorName: profile?.displayName ?? 'Movie Fan',
           authorAvatarKey: profile?.avatarKey ?? 'cinema',
           text: text,
-          createdAt: DateTime.now(),
-        ),
-      );
-      await widget.repository.createNotification(
-        recipientUid: widget.review.uid,
-        notification: AppNotificationModel(
-          id: '',
-          type: AppNotificationType.reply,
-          actorUid: uid,
-          actorName: profile?.displayName ?? 'Movie Fan',
-          actorAvatarKey: profile?.avatarKey ?? 'cinema',
-          movieId: widget.review.movieId,
-          movieTitle: widget.review.movieTitle,
-          reviewId: widget.review.id,
-          snippet: text,
           createdAt: DateTime.now(),
         ),
       );
@@ -164,6 +149,7 @@ class _ReviewRepliesSheetState extends State<ReviewRepliesSheet> {
                       ),
                     ),
                     IconButton(
+                      tooltip: 'Close replies',
                       onPressed: () => Navigator.of(context).pop(),
                       icon: const Icon(
                         Icons.close_rounded,
@@ -175,10 +161,10 @@ class _ReviewRepliesSheetState extends State<ReviewRepliesSheet> {
               ),
               const Divider(height: 1, color: AppColors.surfaceBorder),
               Expanded(
-                child: StreamBuilder<List<ReviewCommentModel>>(
-                  stream: widget.repository.watchReviewComments(
-                    widget.review.id,
-                  ),
+                child: RetryableStreamBuilder<List<ReviewCommentModel>>(
+                  label: 'replies',
+                  subscribe: () =>
+                      widget.repository.watchReviewComments(widget.review.id),
                   builder: (context, snapshot) {
                     if (snapshot.connectionState == ConnectionState.waiting &&
                         !snapshot.hasData) {
@@ -230,8 +216,9 @@ class _ReviewRepliesSheetState extends State<ReviewRepliesSheet> {
                                 photoBase64: authorProfile?.photoBase64,
                                 reputation: authorProfile?.reputation ?? 0,
                                 isAdmin: bloc.state.adminUids.contains(c.uid),
-                                isModerator:
-                                    bloc.state.moderatorUids.contains(c.uid),
+                                isModerator: bloc.state.moderatorUids.contains(
+                                  c.uid,
+                                ),
                                 radius: 15,
                               ),
                               const SizedBox(width: 10),

@@ -11,16 +11,44 @@ import 'ai_chat_state.dart';
 
 /// Manages CineList AI chatbot conversation with streaming and Hive persistence.
 class AiChatCubit extends Cubit<AiChatState> {
-  AiChatCubit(this._repository, {PreferencesService? preferencesService})
-    : _preferencesService = preferencesService,
-      super(
-        AiChatState(
-          messages: preferencesService?.loadAiChatHistory() ?? const [],
-        ),
-      );
+  AiChatCubit(this._repository, {this.preferencesService})
+    : super(const AiChatState());
+
+  String? _uid;
+  int _generation = 0;
+  Completer<void>? _pending;
+
+  void bindUser(String? uid) {
+    if (_uid == uid) return;
+    _cancelRequest();
+    _uid = uid;
+    emit(
+      AiChatState(
+        messages: uid == null
+            ? const []
+            : preferencesService?.loadAiChatHistory(uid) ?? const [],
+      ),
+    );
+  }
+
+  void _cancelRequest() {
+    _generation++;
+    final pending = _pending;
+    if (pending != null && !pending.isCompleted) pending.complete();
+    _pending = null;
+    unawaited(_streamSub?.cancel());
+    _streamSub = null;
+  }
+
+  Future<void> _persist() async {
+    final uid = _uid;
+    if (uid != null) {
+      await preferencesService?.saveAiChatHistory(uid, state.messages);
+    }
+  }
 
   final AiChatRepository _repository;
-  final PreferencesService? _preferencesService;
+  final PreferencesService? preferencesService;
   StreamSubscription<String>? _streamSub;
 
   static const String defaultImagePrompt =
@@ -38,7 +66,8 @@ class AiChatCubit extends Cubit<AiChatState> {
 
     final text = trimmed.isNotEmpty ? trimmed : defaultImagePrompt;
 
-    await _streamSub?.cancel();
+    _cancelRequest();
+    final generation = _generation;
 
     final now = DateTime.now();
     final userMessage = ChatMessageModel(
@@ -66,13 +95,13 @@ class AiChatCubit extends Cubit<AiChatState> {
     );
 
     final buffer = StringBuffer();
-    final completer = Completer<void>();
+    final completer = _pending = Completer<void>();
 
     _streamSub = _repository
         .streamMessage(history: historyForRequest, context: context)
         .listen(
           (chunk) {
-            if (isClosed) return;
+            if (isClosed || generation != _generation) return;
             buffer.write(chunk);
             final updated = List<ChatMessageModel>.from(state.messages);
             if (updated.isNotEmpty && updated.last.id == aiId) {
@@ -83,7 +112,7 @@ class AiChatCubit extends Cubit<AiChatState> {
             }
           },
           onError: (Object error) {
-            if (isClosed) {
+            if (isClosed || generation != _generation) {
               if (!completer.isCompleted) completer.complete();
               return;
             }
@@ -110,16 +139,16 @@ class AiChatCubit extends Cubit<AiChatState> {
               }
             }
             emit(state.copyWith(messages: updated, isSending: false));
-            _preferencesService?.saveAiChatHistory(state.messages);
+            unawaited(_persist());
             if (!completer.isCompleted) completer.complete();
           },
           onDone: () {
-            if (isClosed) {
+            if (isClosed || generation != _generation) {
               if (!completer.isCompleted) completer.complete();
               return;
             }
             emit(state.copyWith(isSending: false));
-            _preferencesService?.saveAiChatHistory(state.messages);
+            unawaited(_persist());
             if (!completer.isCompleted) completer.complete();
           },
           cancelOnError: true,
@@ -129,15 +158,14 @@ class AiChatCubit extends Cubit<AiChatState> {
   }
 
   Future<void> clearChat() async {
-    await _streamSub?.cancel();
-    _streamSub = null;
+    _cancelRequest();
     emit(const AiChatState());
-    await _preferencesService?.saveAiChatHistory(const []);
+    await _persist();
   }
 
   @override
   Future<void> close() async {
-    await _streamSub?.cancel();
+    _cancelRequest();
     return super.close();
   }
 }

@@ -7,12 +7,14 @@ import '../../../../shared/models/movie_summary.dart';
 class CuratedListMovie extends Equatable {
   const CuratedListMovie({
     required this.movieId,
+    this.mediaType = MediaType.movie,
     required this.title,
     this.posterPath,
   });
 
   factory CuratedListMovie.fromMap(Map<String, dynamic> map) {
     return CuratedListMovie(
+      mediaType: MediaType.fromString(map['mediaType'] as String?),
       movieId: (map['movieId'] as num?)?.toInt() ?? 0,
       title: (map['title'] as String?)?.trim() ?? 'Untitled',
       posterPath: map['posterPath'] as String?,
@@ -20,20 +22,27 @@ class CuratedListMovie extends Equatable {
   }
 
   final int movieId;
+  final MediaType mediaType;
+  int get mediaKey => (id: movieId, type: mediaType).localKey;
   final String title;
   final String? posterPath;
 
-  MovieSummary toMovieSummary() =>
-      MovieSummary(id: movieId, title: title, posterPath: posterPath);
+  MovieSummary toMovieSummary() => MovieSummary(
+    id: movieId,
+    mediaType: mediaType,
+    title: title,
+    posterPath: posterPath,
+  );
 
   Map<String, dynamic> toMap() => {
     'movieId': movieId,
+    'mediaType': mediaType.name,
     'title': title,
     'posterPath': posterPath,
   };
 
   @override
-  List<Object?> get props => [movieId, title, posterPath];
+  List<Object?> get props => [movieId, mediaType, title, posterPath];
 }
 
 /// Public curated movie list shared from a user's Watchlist collection (`community_lists/{id}`).
@@ -59,6 +68,13 @@ class CuratedListModel extends Equatable {
     final movies = rawMovies is List
         ? rawMovies
               .whereType<Map>()
+              .where(
+                (m) =>
+                    m['movieId'] is int &&
+                    m['title'] is String &&
+                    (m['posterPath'] == null || m['posterPath'] is String) &&
+                    (m['mediaType'] == null || m['mediaType'] is String),
+              )
               .map(
                 (m) => CuratedListMovie.fromMap(Map<String, dynamic>.from(m)),
               )

@@ -8,6 +8,10 @@ CineList is a dark-themed Flutter movie discovery, watchlist, AI recommendation,
 
 ---
 
+## Refactor documentation
+
+Start with the [testing walkthrough](docs/walkthrough.md) or browse the [18 screenshots from the local web run](docs/screenshots.md). The [change summary](docs/changes.md) explains what changed on each screen. The [file inventory](docs/changed-files.md) links to every implementation file.
+
 ## Features
 
 ### Discover
@@ -148,19 +152,26 @@ If you connect a different Firebase project, run:
 flutterfire configure
 ```
 
-Then deploy the included Firestore security rules:
+Review the [compatibility and rollout notes](docs/refactor-audit.md) before deploying the Firestore rules to your intended project.
 
 ```bash
 firebase deploy --only firestore:rules
 ```
 
-The rules in `firestore.rules` enforce:
-- Authenticated access only (`request.auth != null`).
-- Strict per-user isolation for `users/{uid}/watchlist/{movieId}`.
-- Public read and owner-only write for `users/{uid}` profiles.
-- Public read, owner create/edit/delete, and authenticated `likedBy` upvotes for `reviews/{reviewId}`.
+The app allows public profile and community reads. Watchlists, collections, private preferences and notification inboxes are owner-only. New notification creation and reputation changes are paused. Review the [audit and rollout notes](docs/refactor-audit.md) before deploying rules.
 
 ---
+
+## Linux Device Preview
+
+Run `flutter run -d linux -t tool/linux_preview.dart` to open the offline gallery. It supports the welcome page, splash and both review modes. The normal Firebase entry point is configured for Android and web. Use a local .env with placeholder values for the gallery because Flutter bundles declared assets. See the [credential protection plan](docs/credential-protection.md).
+
+Run the Firestore rules tests locally with Node.js, Java 21 and the Firebase CLI.
+
+```bash
+npm ci --prefix test/firestore
+firebase emulators:exec --only firestore --project demo-cinelist 'npm --prefix test/firestore test'
+```
 
 ## Running & Verification
 

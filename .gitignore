@@ -53,3 +53,7 @@ app.*.map.json
 .env*
 
 Improvements.md
+
+/test/firestore/node_modules/
+/firestore-debug.log
+/firebase-debug.log

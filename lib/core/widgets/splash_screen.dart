@@ -3,6 +3,8 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 
 import '../theme/app_colors.dart';
+import 'animated_shimmer_bar.dart';
+import 'orbit_ring_painter.dart';
 
 /// Animated cinematic splash screen shown while CineList initializes.
 class AnimatedSplashScreen extends StatefulWidget {
@@ -147,7 +149,7 @@ class _AnimatedSplashScreenState extends State<AnimatedSplashScreen>
                                   angle: _loopController.value * 2 * math.pi,
                                   child: CustomPaint(
                                     size: const Size(148, 148),
-                                    painter: _OrbitRingPainter(),
+                                    painter: OrbitRingPainter(),
                                   ),
                                 );
                               },
@@ -229,7 +231,7 @@ class _AnimatedSplashScreenState extends State<AnimatedSplashScreen>
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       RepaintBoundary(
-                        child: _AnimatedShimmerBar(controller: _loopController),
+                        child: AnimatedShimmerBar(controller: _loopController),
                       ),
                       const SizedBox(height: 14),
                       AnimatedBuilder(
@@ -258,86 +260,6 @@ class _AnimatedSplashScreenState extends State<AnimatedSplashScreen>
             ),
           ),
         ],
-      ),
-    );
-  }
-}
-
-class _OrbitRingPainter extends CustomPainter {
-  @override
-  void paint(Canvas canvas, Size size) {
-    final rect = Offset.zero & size;
-    final center = rect.center;
-    final radius = (size.width / 2) - 4;
-
-    final trackPaint = Paint()
-      ..color = AppColors.surfaceBorder.withValues(alpha: 0.45)
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.0;
-    canvas.drawCircle(center, radius, trackPaint);
-
-    final arcPaint = Paint()
-      ..shader = const SweepGradient(
-        colors: [
-          Colors.transparent,
-          AppColors.pacificBlue,
-          AppColors.softPeriwinkle,
-          AppColors.khakiBeige,
-          Colors.transparent,
-        ],
-        stops: [0.0, 0.25, 0.55, 0.80, 1.0],
-      ).createShader(rect)
-      ..style = PaintingStyle.stroke
-      ..strokeCap = StrokeCap.round
-      ..strokeWidth = 3.0;
-
-    canvas.drawArc(
-      Rect.fromCircle(center: center, radius: radius),
-      0,
-      math.pi * 1.35,
-      false,
-      arcPaint,
-    );
-  }
-
-  @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
-}
-
-class _AnimatedShimmerBar extends StatelessWidget {
-  const _AnimatedShimmerBar({required this.controller});
-
-  final Animation<double> controller;
-
-  @override
-  Widget build(BuildContext context) {
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(999),
-      child: Container(
-        height: 4,
-        width: double.infinity,
-        color: AppColors.surfaceElevated,
-        child: AnimatedBuilder(
-          animation: controller,
-          builder: (context, _) {
-            return FractionallySizedBox(
-              alignment: Alignment(-1.0 + (controller.value * 2.0), 0),
-              widthFactor: 0.38,
-              child: Container(
-                decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(999),
-                  gradient: const LinearGradient(
-                    colors: [
-                      AppColors.pacificBlue,
-                      AppColors.softPeriwinkle,
-                      AppColors.khakiBeige,
-                    ],
-                  ),
-                ),
-              ),
-            );
-          },
-        ),
       ),
     );
   }

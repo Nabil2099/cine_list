@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../../../../core/constants/app_constants.dart';
@@ -87,8 +89,10 @@ class CommunityRepository {
 
   Future<void> saveProfile(UserProfileModel profile) async {
     try {
-      await _profileRef(profile.uid)
-          .set(profile.toFirestoreMap(), SetOptions(merge: true));
+      await _profileRef(profile.uid).set(
+        profile.toFirestoreMap()..remove('reputation'),
+        SetOptions(merge: true),
+      );
     } on FirebaseException catch (e) {
       throw WatchlistException(_mapError(e), code: e.code);
     } catch (_) {
@@ -159,7 +163,7 @@ class CommunityRepository {
           .get();
       final otherReviews = existingSnap.docs
           .map((d) => MovieReviewModel.fromMap(d.id, d.data()))
-          .where((r) => r.movieId != review.movieId)
+          .where((r) => r.mediaKey != review.mediaKey)
           .toList();
 
       final now = DateTime.now();
@@ -186,20 +190,26 @@ class CommunityRepository {
         );
       }
 
-      final docId = MovieReviewModel.docIdFor(review.movieId, review.uid);
+      final docId = MovieReviewModel.docIdFor(review.mediaKey, review.uid);
       final reviewRef = _reviewsRef.doc(docId);
-      final existingDoc = await reviewRef.get();
-      await reviewRef.set(review.toFirestoreMap());
-
-      if (!existingDoc.exists) {
-        final profileRef = _profileRef(review.uid);
-        final profileSnap = await profileRef.get();
-        if (profileSnap.exists) {
-          final currentRep =
-              (profileSnap.data()?['reputation'] as num?)?.toInt() ?? 0;
-          await profileRef.update({'reputation': currentRep + 5});
+      await _firestore.runTransaction((tx) async {
+        final snapshot = await tx.get(reviewRef);
+        if (snapshot.exists) {
+          tx.update(reviewRef, {
+            'comment': trimmedComment,
+            'rating': review.rating,
+            'hasSpoilers': review.hasSpoilers,
+          });
+        } else {
+          tx.set(
+            reviewRef,
+            review.toFirestoreMap()
+              ..remove('replyCount')
+              ..remove('isVerifiedWatch')
+              ..['createdAt'] = FieldValue.serverTimestamp(),
+          );
         }
-      }
+      });
     } on WatchlistException {
       rethrow;
     } on FirebaseException catch (e) {
@@ -248,7 +258,6 @@ class CommunityRepository {
         final data = reviewSnap.data();
         if (!reviewSnap.exists || data == null) return;
 
-        final authorUid = (data['uid'] as String?) ?? '';
         final likedBy = List<String>.from(
           (data['likedBy'] as List?)?.whereType<String>() ?? const [],
         );
@@ -259,44 +268,10 @@ class CommunityRepository {
         final wasLiked = likedBy.contains(uid);
         final wasDisliked = dislikedBy.contains(uid);
 
-        int delta = 0;
-        if (isLike) {
-          if (wasLiked) {
-            likedBy.remove(uid);
-            delta = -10;
-          } else {
-            likedBy.add(uid);
-            delta = 10;
-            if (wasDisliked) {
-              dislikedBy.remove(uid);
-              delta += 5;
-            }
-          }
-        } else {
-          if (wasDisliked) {
-            dislikedBy.remove(uid);
-            delta = 5;
-          } else {
-            dislikedBy.add(uid);
-            delta = -5;
-            if (wasLiked) {
-              likedBy.remove(uid);
-              delta -= 10;
-            }
-          }
-        }
-
-        if (authorUid.isNotEmpty && authorUid != uid && delta != 0) {
-          final authorRef = _profileRef(authorUid);
-          final authorSnap = await tx.get(authorRef);
-          if (authorSnap.exists) {
-            final currentRep =
-                (authorSnap.data()?['reputation'] as num?)?.toInt() ?? 0;
-            final nextRep = (currentRep + delta).clamp(0, 999999);
-            tx.update(authorRef, {'reputation': nextRep});
-          }
-        }
-
+        likedBy.remove(uid);
+        dislikedBy.remove(uid);
+        if (isLike && !wasLiked) likedBy.add(uid);
+        if (!isLike && !wasDisliked) dislikedBy.add(uid);
         tx.update(reviewRef, {'likedBy': likedBy, 'dislikedBy': dislikedBy});
       });
     } on FirebaseException catch (e) {
@@ -312,7 +287,12 @@ class CommunityRepository {
         report.reviewId,
         report.reporterUid,
       );
-      await _reportsRef.doc(docId).set(report.toFirestoreMap());
+      await _reportsRef
+          .doc(docId)
+          .set(
+            report.toFirestoreMap()
+              ..['createdAt'] = FieldValue.serverTimestamp(),
+          );
     } on FirebaseException catch (e) {
       throw WatchlistException(_mapError(e), code: e.code);
     } catch (_) {
@@ -564,7 +544,20 @@ class CommunityRepository {
               CuratedListModel.docIdFor(list.authorUid, list.collectionId!),
             )
           : _listsRef.doc();
-      await doc.set(list.toFirestoreMap());
+      await _firestore.runTransaction((tx) async {
+        final exists = (await tx.get(doc)).exists;
+        final data = list.toFirestoreMap();
+        if (exists) {
+          tx.update(
+            doc,
+            data
+              ..remove('likedBy')
+              ..remove('createdAt'),
+          );
+        } else {
+          tx.set(doc, data);
+        }
+      });
     } on FirebaseException catch (e) {
       throw WatchlistException(_mapError(e), code: e.code);
     } catch (_) {
@@ -642,22 +635,6 @@ class CommunityRepository {
         );
   }
 
-  Future<void> createNotification({
-    required String recipientUid,
-    required AppNotificationModel notification,
-    String? deterministicId,
-  }) async {
-    if (recipientUid.isEmpty || recipientUid == notification.actorUid) return;
-    try {
-      final ref = deterministicId != null
-          ? _notificationsRef(recipientUid).doc(deterministicId)
-          : _notificationsRef(recipientUid).doc();
-      await ref.set(notification.toFirestoreMap());
-    } catch (_) {
-      // Notifications are best-effort so they never block primary actions.
-    }
-  }
-
   Future<void> markAllNotificationsRead(String uid) async {
     try {
       final unread = await _notificationsRef(uid)
@@ -669,7 +646,19 @@ class CommunityRepository {
         batch.update(doc.reference, {'isRead': true});
       }
       await batch.commit();
-    } catch (_) {}
+    } catch (_) {
+      throw const WatchlistException('Unable to mark notifications as read.');
+    }
+  }
+
+  final _replyChanges = StreamController<String>.broadcast();
+  Stream<int> watchReplyCount(String reviewId) async* {
+    Future<int> count() async =>
+        (await _commentsRef(reviewId).count().get()).count ?? 0;
+    yield await count();
+    await for (final changed in _replyChanges.stream) {
+      if (changed == reviewId) yield await count();
+    }
   }
 
   Stream<List<ReviewCommentModel>> watchReviewComments(String reviewId) {
@@ -703,13 +692,10 @@ class CommunityRepository {
           'Your account has been suspended from commenting.',
         );
       }
-      final batch = _firestore.batch();
-      final commentDoc = _commentsRef(reviewId).doc();
-      batch.set(commentDoc, comment.toFirestoreMap());
-      batch.update(_reviewsRef.doc(reviewId), {
-        'replyCount': FieldValue.increment(1),
-      });
-      await batch.commit();
+      await _commentsRef(reviewId).add(
+        comment.toFirestoreMap()..['createdAt'] = FieldValue.serverTimestamp(),
+      );
+      _replyChanges.add(reviewId);
     } on WatchlistException {
       rethrow;
     } on FirebaseException catch (e) {
@@ -724,12 +710,8 @@ class CommunityRepository {
     required String commentId,
   }) async {
     try {
-      final batch = _firestore.batch();
-      batch.delete(_commentsRef(reviewId).doc(commentId));
-      batch.update(_reviewsRef.doc(reviewId), {
-        'replyCount': FieldValue.increment(-1),
-      });
-      await batch.commit();
+      await _commentsRef(reviewId).doc(commentId).delete();
+      _replyChanges.add(reviewId);
     } on FirebaseException catch (e) {
       throw WatchlistException(_mapError(e), code: e.code);
     } catch (_) {
@@ -821,21 +803,9 @@ class CommunityRepository {
             : <String>[];
         if (participants.contains(uid)) return false;
 
-        final bonus = ((data['bonusPoints'] as num?)?.toInt() ?? 15).clamp(
-          1,
-          50,
-        );
-        final profileRef = _profileRef(uid);
-        final profileSnap = await tx.get(profileRef);
-
         tx.update(challengeRef, {
           'participantUids': FieldValue.arrayUnion([uid]),
         });
-        if (profileSnap.exists) {
-          final currentRep =
-              (profileSnap.data()?['reputation'] as num?)?.toInt() ?? 0;
-          tx.update(profileRef, {'reputation': currentRep + bonus});
-        }
         return true;
       });
     } on WatchlistException {

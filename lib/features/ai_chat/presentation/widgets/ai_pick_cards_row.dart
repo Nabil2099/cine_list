@@ -194,7 +194,7 @@ class _AiPickCardsRowState extends State<AiPickCardsRow> {
             separatorBuilder: (_, _) => const SizedBox(width: 10),
             itemBuilder: (context, index) {
               final movie = _resolved[index];
-              final saved = watchlistState.findById(movie.id);
+              final saved = watchlistState.findById(movie.mediaKey);
               final isSaved = saved != null;
               final isUpNext = saved?.isUpNext == true;
 
@@ -254,7 +254,7 @@ class _AiPickCardsRowState extends State<AiPickCardsRow> {
                               if (!allowed || !context.mounted) return;
                               if (isSaved) {
                                 watchlistCubit.removeFromWatchlist(
-                                  movie.id,
+                                  movie.mediaKey,
                                   title: movie.title,
                                 );
                               } else {

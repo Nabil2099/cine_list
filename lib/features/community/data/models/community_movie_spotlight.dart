@@ -1,9 +1,12 @@
 import 'package:equatable/equatable.dart';
 
+import '../../../../shared/models/movie_summary.dart';
+
 /// Aggregated CineList community rating snapshot for a single movie.
 class CommunityMovieSpotlight extends Equatable {
   const CommunityMovieSpotlight({
     required this.movieId,
+    this.mediaType = MediaType.movie,
     required this.movieTitle,
     this.posterPath,
     required this.averageRating,
@@ -13,6 +16,7 @@ class CommunityMovieSpotlight extends Equatable {
   });
 
   final int movieId;
+  final MediaType mediaType;
   final String movieTitle;
   final String? posterPath;
   final double averageRating;
@@ -23,6 +27,7 @@ class CommunityMovieSpotlight extends Equatable {
   @override
   List<Object?> get props => [
     movieId,
+    mediaType,
     movieTitle,
     posterPath,
     averageRating,

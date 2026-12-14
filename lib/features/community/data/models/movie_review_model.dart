@@ -48,8 +48,8 @@ class MovieReviewModel extends Equatable {
       likedBy: likedBy,
       dislikedBy: dislikedBy,
       hasSpoilers: map['hasSpoilers'] == true,
-      isVerifiedWatch: map['isVerifiedWatch'] == true,
-      replyCount: ((map['replyCount'] as num?)?.toInt() ?? 0).clamp(0, 999999),
+      isVerifiedWatch: false,
+      replyCount: 0,
       mediaType: MediaType.fromString(map['mediaType'] as String?),
     );
   }
@@ -70,11 +70,14 @@ class MovieReviewModel extends Equatable {
   final bool isVerifiedWatch;
   final int replyCount;
   final MediaType mediaType;
+  MediaIdentity get identity => (id: movieId, type: mediaType);
+  int get mediaKey => identity.localKey;
 
   bool isLikedBy(String? uid) => uid != null && likedBy.contains(uid);
   bool isDislikedBy(String? uid) => uid != null && dislikedBy.contains(uid);
 
-  static String docIdFor(int movieId, String uid) => '${movieId}_$uid';
+  static String docIdFor(int movieId, String uid) =>
+      '${mediaFromKey(movieId).documentId}_$uid';
 
   Map<String, dynamic> toFirestoreMap() {
     return {
@@ -112,6 +115,7 @@ class MovieReviewModel extends Equatable {
     return MovieReviewModel(
       id: id,
       movieId: movieId,
+      mediaType: mediaType,
       movieTitle: movieTitle,
       posterPath: posterPath,
       uid: uid,
@@ -132,6 +136,7 @@ class MovieReviewModel extends Equatable {
   List<Object?> get props => [
     id,
     movieId,
+    mediaType,
     movieTitle,
     posterPath,
     uid,

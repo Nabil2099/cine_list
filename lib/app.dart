@@ -10,8 +10,8 @@ import 'core/theme/app_theme.dart';
 import 'features/ai_chat/presentation/cubit/ai_chat_cubit.dart';
 import 'features/auth/presentation/cubit/auth_cubit.dart';
 import 'features/auth/presentation/cubit/auth_state.dart';
-import 'features/community/data/models/curated_list_model.dart';
 import 'features/community/presentation/bloc/community_bloc.dart';
+import 'features/community/presentation/collection_sync.dart';
 import 'features/discover/presentation/bloc/discover_bloc.dart';
 import 'features/watchlist/presentation/cubit/watchlist_cubit.dart';
 import 'features/watchlist/presentation/cubit/watchlist_state.dart';
@@ -43,6 +43,7 @@ class _CineListAppState extends State<CineListApp> {
     _appRouter = AppRouter(authCubit: _authCubit, discoverBloc: _discoverBloc);
 
     final currentUser = _authCubit.state.user;
+    _aiChatCubit.bindUser(currentUser?.uid);
     if (currentUser != null) {
       _watchlistCubit.bindUser(currentUser.uid);
     }
@@ -84,6 +85,7 @@ class _CineListAppState extends State<CineListApp> {
                 prev.user?.uid != curr.user?.uid ||
                 prev.user?.displayName != curr.user?.displayName,
             listener: (context, state) {
+              _aiChatCubit.bindUser(state.user?.uid);
               _watchlistCubit.bindUser(state.user?.uid);
               _communityBloc.add(
                 CommunityUserBound(
@@ -102,42 +104,12 @@ class _CineListAppState extends State<CineListApp> {
               final uid = _communityBloc.currentUid;
               if (uid == null) return;
 
-              final moviesById = {
-                for (final m in watchlistState.movies) m.movieId: m,
-              };
-              final collectionsById = {
-                for (final c in watchlistState.collections) c.id: c,
-              };
-
-              for (final published in _communityBloc.state.curatedLists) {
-                if (published.authorUid != uid ||
-                    published.collectionId == null) {
-                  continue;
-                }
-                final col = collectionsById[published.collectionId];
-                if (col == null) continue;
-
-                final syncedMovies = col.movieIds
-                    .map((id) => moviesById[id])
-                    .where((m) => m != null)
-                    .map(
-                      (m) => CuratedListMovie(
-                        movieId: m!.movieId,
-                        title: m.title,
-                        posterPath: m.posterPath,
-                      ),
-                    )
-                    .toList();
-
-                if (syncedMovies.isNotEmpty &&
-                    syncedMovies != published.movies) {
-                  _communityBloc.add(
-                    CommunityCuratedListMoviesSynced(
-                      listId: published.id,
-                      movies: syncedMovies,
-                    ),
-                  );
-                }
+              for (final event in collectionUpdates(
+                uid,
+                watchlistState,
+                _communityBloc.state.curatedLists,
+              )) {
+                _communityBloc.add(event);
               }
             },
           ),
@@ -149,20 +121,7 @@ class _CineListAppState extends State<CineListApp> {
           theme: AppTheme.darkTheme,
           scrollBehavior: const AppScrollBehavior(),
           routerConfig: _appRouter.router,
-          builder: (context, child) {
-            final previewChild = DevicePreview.appBuilder(context, child);
-            final mediaQuery = MediaQuery.of(context);
-            final isMobile = mediaQuery.size.width < 600;
-            if (!isMobile) {
-              return previewChild;
-            }
-            final currentScale = mediaQuery.textScaler.scale(1.0);
-            final scaled = (currentScale * 0.90).clamp(0.85, 1.15);
-            return MediaQuery(
-              data: mediaQuery.copyWith(textScaler: TextScaler.linear(scaled)),
-              child: previewChild,
-            );
-          },
+          builder: DevicePreview.appBuilder,
         ),
       ),
     );

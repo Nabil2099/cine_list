@@ -128,15 +128,13 @@ class CommunityBloc extends Bloc<CommunityEvent, CommunityState> {
     }
 
     emit(
-      state.copyWith(
+      CommunityState(
         status: CommunityStatus.loading,
         profile: UserProfileModel(
           uid: uid,
           displayName: _fallbackName ?? 'Movie Fan',
         ),
         requiresSignInToRead: false,
-        clearError: true,
-        clearFeedback: true,
       ),
     );
 
@@ -148,6 +146,7 @@ class CommunityBloc extends Bloc<CommunityEvent, CommunityState> {
     CommunityRefreshed event,
     Emitter<CommunityState> emit,
   ) async {
+    emit(state.copyWith(status: CommunityStatus.loading, clearError: true));
     _cancelAllStreams();
     _startPublicStreams();
     final uid = _currentUid;
@@ -225,9 +224,25 @@ class CommunityBloc extends Bloc<CommunityEvent, CommunityState> {
   }
 
   void _startAuthenticatedStreams(String uid) {
-    _profileSub = _repository.watchProfile(uid).listen((profile) {
-      if (!isClosed) add(_CommunityProfileReceived(profile));
-    });
+    _profileSub = _repository
+        .watchProfile(uid)
+        .listen(
+          (profile) {
+            if (!isClosed && _currentUid == uid) {
+              add(_CommunityProfileReceived(profile));
+            }
+          },
+          onError: (Object error) {
+            if (!isClosed && _currentUid == uid) {
+              add(
+                const _CommunityReviewsLoadFailed(
+                  'Unable to load your profile.',
+                  isPermissionDenied: false,
+                ),
+              );
+            }
+          },
+        );
 
     try {
       _adminUidsSub = _repository.watchAdminUids().listen((uids) {
@@ -438,22 +453,6 @@ class CommunityBloc extends Bloc<CommunityEvent, CommunityState> {
         targetUid: event.targetUid,
         currentlyFollowing: currentlyFollowing,
       );
-      if (!currentlyFollowing) {
-        final actorName =
-            currentProfile?.displayName ?? _fallbackName ?? 'Movie Fan';
-        await _repository.createNotification(
-          recipientUid: event.targetUid,
-          deterministicId: 'follow_$uid',
-          notification: AppNotificationModel(
-            id: '',
-            type: AppNotificationType.follow,
-            actorUid: uid,
-            actorName: actorName,
-            actorAvatarKey: currentProfile?.avatarKey ?? 'cinema',
-            createdAt: DateTime.now(),
-          ),
-        );
-      }
     } on AppException catch (e) {
       emit(state.copyWith(errorMessage: e.message));
     }
@@ -469,6 +468,7 @@ class CommunityBloc extends Bloc<CommunityEvent, CommunityState> {
       return;
     }
 
+    if (state.isSubmitting) return;
     final profile =
         state.profile ??
         UserProfileModel(uid: uid, displayName: _fallbackName ?? 'Movie Fan');
@@ -476,7 +476,7 @@ class CommunityBloc extends Bloc<CommunityEvent, CommunityState> {
     emit(state.copyWith(isSubmitting: true, clearError: true));
     try {
       final review = MovieReviewModel(
-        id: MovieReviewModel.docIdFor(event.movie.id, uid),
+        id: MovieReviewModel.docIdFor(event.movie.mediaKey, uid),
         movieId: event.movie.id,
         movieTitle: event.movie.title,
         posterPath: event.movie.posterPath,
@@ -486,7 +486,7 @@ class CommunityBloc extends Bloc<CommunityEvent, CommunityState> {
         rating: event.rating,
         comment: event.comment.trim(),
         hasSpoilers: event.hasSpoilers,
-        isVerifiedWatch: event.isVerifiedWatch,
+        mediaType: event.movie.mediaType,
         createdAt: DateTime.now(),
       );
       await _repository.saveReview(review);
@@ -533,36 +533,28 @@ class CommunityBloc extends Bloc<CommunityEvent, CommunityState> {
     _pendingReactionIds.add(review.id);
 
     final prevReviews = state.reviews;
-    final prevProfiles = state.userProfilesByUid;
 
     final likedBy = List<String>.from(review.likedBy);
     final dislikedBy = List<String>.from(review.dislikedBy);
     final wasLiked = likedBy.contains(uid);
     final wasDisliked = dislikedBy.contains(uid);
 
-    int repDelta = 0;
     if (event.isLike) {
       if (wasLiked) {
         likedBy.remove(uid);
-        repDelta = -10;
       } else {
         likedBy.add(uid);
-        repDelta = 10;
         if (wasDisliked) {
           dislikedBy.remove(uid);
-          repDelta += 5;
         }
       }
     } else {
       if (wasDisliked) {
         dislikedBy.remove(uid);
-        repDelta = 5;
       } else {
         dislikedBy.add(uid);
-        repDelta = -5;
         if (wasLiked) {
           likedBy.remove(uid);
-          repDelta -= 10;
         }
       }
     }
@@ -576,25 +568,7 @@ class CommunityBloc extends Bloc<CommunityEvent, CommunityState> {
         if (item.id == review.id) updatedReview else item,
     ];
 
-    var updatedProfiles = prevProfiles;
-    if (review.uid != uid &&
-        repDelta != 0 &&
-        prevProfiles.containsKey(review.uid)) {
-      final author = prevProfiles[review.uid]!;
-      updatedProfiles = Map<String, UserProfileModel>.from(prevProfiles)
-        ..[review.uid] = author.copyWith(
-          reputation: (author.reputation + repDelta).clamp(0, 999999),
-        );
-    }
-
-    // Emit optimistically so heart/thumb state, counts, and karma respond immediately.
-    emit(
-      state.copyWith(
-        reviews: updatedReviews,
-        userProfilesByUid: updatedProfiles,
-      ),
-    );
-
+    emit(state.copyWith(reviews: updatedReviews));
     try {
       if (event.isLike) {
         await _repository.toggleReviewLike(
@@ -602,25 +576,6 @@ class CommunityBloc extends Bloc<CommunityEvent, CommunityState> {
           uid: uid,
           currentlyLiked: wasLiked,
         );
-        if (!wasLiked && review.uid != uid) {
-          final actorName =
-              state.profile?.displayName ?? _fallbackName ?? 'Movie Fan';
-          await _repository.createNotification(
-            recipientUid: review.uid,
-            deterministicId: 'like_${review.id}_$uid',
-            notification: AppNotificationModel(
-              id: '',
-              type: AppNotificationType.like,
-              actorUid: uid,
-              actorName: actorName,
-              actorAvatarKey: state.profile?.avatarKey ?? 'cinema',
-              movieId: review.movieId,
-              movieTitle: review.movieTitle,
-              reviewId: review.id,
-              createdAt: DateTime.now(),
-            ),
-          );
-        }
       } else {
         await _repository.toggleReviewDislike(
           reviewId: review.id,
@@ -631,13 +586,7 @@ class CommunityBloc extends Bloc<CommunityEvent, CommunityState> {
     } on AppException catch (e) {
       _lastReactionAt = previousReactionAt;
       if (!isClosed) {
-        emit(
-          state.copyWith(
-            reviews: prevReviews,
-            userProfilesByUid: prevProfiles,
-            errorMessage: e.message,
-          ),
-        );
+        emit(state.copyWith(reviews: prevReviews, errorMessage: e.message));
       }
     } finally {
       _pendingReactionIds.remove(review.id);
@@ -774,6 +723,7 @@ class CommunityBloc extends Bloc<CommunityEvent, CommunityState> {
       return;
     }
 
+    if (state.isSubmitting) return;
     final profile =
         state.profile ??
         UserProfileModel(uid: uid, displayName: _fallbackName ?? 'Movie Fan');
@@ -863,23 +813,6 @@ class CommunityBloc extends Bloc<CommunityEvent, CommunityState> {
         uid: uid,
         currentlyLiked: wasLiked,
       );
-      if (!wasLiked && list.authorUid != uid) {
-        final actorName =
-            state.profile?.displayName ?? _fallbackName ?? 'Movie Fan';
-        await _repository.createNotification(
-          recipientUid: list.authorUid,
-          deterministicId: 'listlike_${list.id}_$uid',
-          notification: AppNotificationModel(
-            id: '',
-            type: AppNotificationType.like,
-            actorUid: uid,
-            actorName: actorName,
-            actorAvatarKey: state.profile?.avatarKey ?? 'cinema',
-            snippet: list.title,
-            createdAt: DateTime.now(),
-          ),
-        );
-      }
     } on AppException catch (e) {
       if (!isClosed) {
         emit(state.copyWith(curatedLists: prevLists, errorMessage: e.message));
@@ -935,8 +868,7 @@ class CommunityBloc extends Bloc<CommunityEvent, CommunityState> {
       if (completed) {
         emit(
           state.copyWith(
-            feedbackMessage:
-                'Watch Party completed! +${challenge.bonusPoints} bonus rep earned.',
+            feedbackMessage: 'Watch Party completed!',
             clearError: true,
           ),
         );
@@ -946,13 +878,8 @@ class CommunityBloc extends Bloc<CommunityEvent, CommunityState> {
     }
   }
 
-  Future<UserProfileModel?> fetchUserProfile(String uid) async {
-    try {
-      return await _repository.getProfile(uid);
-    } catch (_) {
-      return null;
-    }
-  }
+  Future<UserProfileModel?> fetchUserProfile(String uid) =>
+      _repository.getProfile(uid);
 
   Future<bool> checkIsAdmin(String uid) async {
     try {
@@ -983,11 +910,20 @@ class CommunityBloc extends Bloc<CommunityEvent, CommunityState> {
   ) async {
     final uid = _currentUid;
     if (uid == null || state.unreadNotificationCount == 0) return;
+    final original = state.notifications;
     final marked = state.notifications
         .map((n) => n.isRead ? n : n.copyWith(isRead: true))
         .toList();
     emit(state.copyWith(notifications: marked));
-    await _repository.markAllNotificationsRead(uid);
+    try {
+      await _repository.markAllNotificationsRead(uid);
+    } on AppException catch (error) {
+      if (uid == _currentUid) {
+        emit(
+          state.copyWith(notifications: original, errorMessage: error.message),
+        );
+      }
+    }
   }
 
   @override

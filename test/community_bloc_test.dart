@@ -2,11 +2,11 @@ import 'dart:async';
 
 import 'package:bloc_test/bloc_test.dart';
 import 'package:cine_list/core/error/app_exception.dart';
+import 'package:cine_list/features/community/data/models/app_notification_model.dart';
 import 'package:cine_list/features/community/data/models/community_poll_model.dart';
 import 'package:cine_list/features/community/data/models/curated_list_model.dart';
 import 'package:cine_list/features/community/data/models/movie_review_model.dart';
 import 'package:cine_list/features/community/data/models/review_report_model.dart';
-import 'package:cine_list/features/community/data/models/app_notification_model.dart';
 import 'package:cine_list/features/community/data/models/user_profile_model.dart';
 import 'package:cine_list/features/community/data/models/weekly_challenge_model.dart';
 import 'package:cine_list/features/community/data/repositories/community_repository.dart';
@@ -96,13 +96,6 @@ void main() {
     when(() => repository.isAdmin(any())).thenAnswer((_) async => false);
     when(() => repository.isModerator(any())).thenAnswer((_) async => false);
     when(() => repository.isUserBanned(any())).thenAnswer((_) async => false);
-    when(
-      () => repository.createNotification(
-        recipientUid: any(named: 'recipientUid'),
-        notification: any(named: 'notification'),
-        deterministicId: any(named: 'deterministicId'),
-      ),
-    ).thenAnswer((_) async {});
   });
 
   group('CommunityBloc', () {
@@ -318,7 +311,7 @@ void main() {
     });
 
     blocTest<CommunityBloc, CommunityState>(
-      'CommunityReviewSubmitted passes spoiler and verified watch flags',
+      'CommunityReviewSubmitted preserves spoilers and ignores untrusted verification',
       build: () {
         when(() => repository.watchProfile('uid-1'))
             .thenAnswer((_) => Stream.value(sampleProfile));
@@ -334,7 +327,11 @@ void main() {
         await Future<void>.delayed(Duration.zero);
         bloc.add(
           const CommunityReviewSubmitted(
-            movie: MovieSummary(id: 157336, title: 'Interstellar'),
+            movie: MovieSummary(
+              id: 157336,
+              title: 'Series',
+              mediaType: MediaType.tv,
+            ),
             rating: 5,
             comment: 'Murph solves the gravity equation.',
             hasSpoilers: true,
@@ -348,7 +345,9 @@ void main() {
             verify(() => repository.saveReview(captureAny())).captured.single
                 as MovieReviewModel;
         expect(captured.hasSpoilers, isTrue);
-        expect(captured.isVerifiedWatch, isTrue);
+        expect(captured.mediaType, MediaType.tv);
+        expect(captured.id, 'tv_157336_uid-1');
+        expect(captured.isVerifiedWatch, isFalse);
       },
     );
 
@@ -789,7 +788,7 @@ void main() {
     );
 
     blocTest<CommunityBloc, CommunityState>(
-      'CommunityChallengeCompleted awards bonus rep via repository',
+      'CommunityChallengeCompleted records participation without reputation changes',
       build: () {
         final challenge = WeeklyChallengeModel(
           id: 'ch-1',
@@ -830,10 +829,7 @@ void main() {
             uid: 'uid-1',
           ),
         ).called(1);
-        expect(
-          bloc.state.feedbackMessage,
-          'Watch Party completed! +15 bonus rep earned.',
-        );
+        expect(bloc.state.feedbackMessage, 'Watch Party completed!');
       },
     );
 
@@ -873,105 +869,92 @@ void main() {
       },
     );
 
-    test(
-      'CommunityState curates substantive reviews, hides bare raw entries past threshold, and aggregates top rated movies',
-      () {
-        final substantive1 = MovieReviewModel(
-          id: '10_u1',
-          movieId: 10,
-          movieTitle: 'Interstellar',
-          uid: 'u1',
-          authorName: 'Alice',
-          rating: 5,
-          comment:
-              'Stunning cinematography and Hans Zimmer score that elevates every orbital sequence.',
-          likedBy: const ['x', 'y', 'z'],
-          isVerifiedWatch: true,
-          createdAt: DateTime(2026, 2, 1),
-        );
-        final substantive2 = MovieReviewModel(
-          id: '10_u2',
-          movieId: 10,
-          movieTitle: 'Interstellar',
-          uid: 'u2',
-          authorName: 'Bob',
-          rating: 5,
-          comment:
-              'A deeply emotional sci-fi journey that holds up on every single rewatch.',
-          likedBy: const ['x'],
-          createdAt: DateTime(2026, 2, 2),
-        );
-        final substantive3 = MovieReviewModel(
-          id: '20_u3',
-          movieId: 20,
-          movieTitle: 'Dune',
-          uid: 'u3',
-          authorName: 'Carol',
-          rating: 4,
-          comment:
-              'Immense scale, world-building, and thunderous sound design throughout.',
-          replyCount: 2,
-          createdAt: DateTime(2026, 2, 3),
-        );
-        final raw1 = MovieReviewModel(
-          id: '30_u4',
-          movieId: 30,
-          movieTitle: 'Random Film',
-          uid: 'u4',
-          authorName: 'Dave',
-          rating: 5,
-          comment: 'Good',
-          createdAt: DateTime(2026, 2, 4),
-        );
-        final raw2 = MovieReviewModel(
-          id: '40_u5',
-          movieId: 40,
-          movieTitle: 'Other Film',
-          uid: 'u5',
-          authorName: 'Eve',
-          rating: 2,
-          comment: 'Ok',
-          createdAt: DateTime(2026, 2, 5),
-        );
+    test('CommunityState curates substantive reviews, hides bare raw entries past threshold, and aggregates top rated movies', () {
+      final substantive1 = MovieReviewModel(
+        id: '10_u1',
+        movieId: 10,
+        movieTitle: 'Interstellar',
+        uid: 'u1',
+        authorName: 'Alice',
+        rating: 5,
+        comment: 'Stunning cinematography and Hans Zimmer score that elevates every orbital sequence.',
+        likedBy: const ['x', 'y', 'z'],
+        isVerifiedWatch: true,
+        createdAt: DateTime(2026, 2, 1),
+      );
+      final substantive2 = MovieReviewModel(
+        id: '10_u2',
+        movieId: 10,
+        movieTitle: 'Interstellar',
+        uid: 'u2',
+        authorName: 'Bob',
+        rating: 5,
+        comment: 'A deeply emotional sci-fi journey that holds up on every single rewatch.',
+        likedBy: const ['x'],
+        createdAt: DateTime(2026, 2, 2),
+      );
+      final substantive3 = MovieReviewModel(
+        id: '20_u3',
+        movieId: 20,
+        movieTitle: 'Dune',
+        uid: 'u3',
+        authorName: 'Carol',
+        rating: 4,
+        comment: 'Immense scale, world-building, and thunderous sound design throughout.',
+        replyCount: 2,
+        createdAt: DateTime(2026, 2, 3),
+      );
+      final raw1 = MovieReviewModel(
+        id: '30_u4',
+        movieId: 30,
+        movieTitle: 'Random Film',
+        uid: 'u4',
+        authorName: 'Dave',
+        rating: 5,
+        comment: 'Good',
+        createdAt: DateTime(2026, 2, 4),
+      );
+      final raw2 = MovieReviewModel(
+        id: '40_u5',
+        movieId: 40,
+        movieTitle: 'Other Film',
+        uid: 'u5',
+        authorName: 'Eve',
+        rating: 2,
+        comment: 'Ok',
+        createdAt: DateTime(2026, 2, 5),
+      );
 
-        final state = CommunityState(
-          reviews: [raw2, raw1, substantive3, substantive2, substantive1],
-        );
+      final state = CommunityState(
+        reviews: [raw2, raw1, substantive3, substantive2, substantive1],
+      );
 
-        expect(state.sortOption, CommunitySortOption.curated);
-        expect(state.hiddenRawReviewsCount, 2);
-        expect(
-          state.filteredReviews.map((r) => r.id).toList(),
-          ['10_u1', '20_u3', '10_u2'],
-        );
+      expect(state.sortOption, CommunitySortOption.curated);
+      expect(state.hiddenRawReviewsCount, 2);
+      expect(state.filteredReviews.map((r) => r.id).toList(), [
+        '10_u1',
+        '20_u3',
+        '10_u2',
+      ]);
 
-        // Switching to Recent reveals all 5 reviews.
-        expect(
-          state
-              .copyWith(sortOption: CommunitySortOption.latest)
-              .filteredReviews,
-          hasLength(5),
-        );
+      // Switching to Recent reveals all 5 reviews.
+      expect(
+        state.copyWith(sortOption: CommunitySortOption.latest).filteredReviews,
+        hasLength(5),
+      );
 
-        // Top Rated by Community ranks 2x 5★ Interstellar above single-review Random Film.
-        final spotlights = state.topRatedCommunityMovies;
-        expect(spotlights.first.movieId, 10);
-        expect(spotlights.first.averageRating, 5.0);
-        expect(spotlights.first.reviewCount, 2);
+      // Top Rated by Community ranks 2x 5★ Interstellar above single-review Random Film.
+      final spotlights = state.topRatedCommunityMovies;
+      expect(spotlights.first.movieId, 10);
+      expect(spotlights.first.averageRating, 5.0);
+      expect(spotlights.first.reviewCount, 2);
 
-        // Featured reviews picks substantive takes across distinct movies and excludes bare raw entries.
-        final featured = state.featuredReviews;
-        expect(featured, hasLength(3));
-        expect(
-          featured.take(2).map((r) => r.movieId).toList(),
-          [10, 20],
-        );
-        expect(
-          featured.any((r) => r.id == '30_u4' || r.id == '40_u5'),
-          isFalse,
-        );
-      },
-    );
+      // Featured reviews picks substantive takes across distinct movies and excludes bare raw entries.
+      final featured = state.featuredReviews;
+      expect(featured, hasLength(3));
+      expect(featured.take(2).map((r) => r.movieId).toList(), [10, 20]);
+      expect(featured.any((r) => r.id == '30_u4' || r.id == '40_u5'), isFalse);
+    });
 
     blocTest<CommunityBloc, CommunityState>(
       'Guest mode (uid: null) starts public streams and handles permission-denied gracefully',

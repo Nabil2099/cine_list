@@ -87,6 +87,8 @@ class MovieDetailsModel extends Equatable {
   final String tagline;
   final List<String> genres;
   final MediaType mediaType;
+  MediaIdentity get identity => (id: id, type: mediaType);
+  int get mediaKey => identity.localKey;
   final int? numberOfSeasons;
   final int? numberOfEpisodes;
 

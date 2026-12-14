@@ -159,7 +159,7 @@ class CollectionPickerSheet extends StatelessWidget {
                       itemCount: state.collections.length,
                       itemBuilder: (context, index) {
                         final col = state.collections[index];
-                        final checked = col.containsMovie(movie.movieId);
+                        final checked = col.containsMovie(movie.mediaKey);
                         return CheckboxListTile(
                           value: checked,
                           activeColor: AppColors.pacificBlue,

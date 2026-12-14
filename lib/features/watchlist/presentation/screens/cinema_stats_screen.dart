@@ -8,129 +8,12 @@ import '../../../../core/routing/movie_details_route.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../shared/widgets/movie_poster.dart';
 import '../../../community/presentation/bloc/community_bloc.dart';
-import '../../data/models/watchlist_movie_model.dart';
+import '../../data/models/cinema_stats_summary.dart';
 import '../cubit/watchlist_cubit.dart';
+import '../widgets/hero_stat.dart';
+import '../widgets/section_card.dart';
 
-class MonthlyWatchCount {
-  const MonthlyWatchCount({required this.label, required this.count});
-
-  final String label;
-  final int count;
-}
-
-/// Pure analytics summary computed from the user's watchlist.
-class CinemaStatsSummary {
-  const CinemaStatsSummary({
-    required this.totalWatched,
-    required this.totalWatchesWithRewatches,
-    required this.totalHours,
-    required this.averageRating,
-    required this.ratingCounts,
-    required this.monthlyCounts,
-    required this.currentMonthStreak,
-    required this.topFavorites,
-    required this.mostRewatched,
-  });
-
-  factory CinemaStatsSummary.fromMovies(
-    List<WatchlistMovieModel> movies, {
-    DateTime? now,
-  }) {
-    final referenceNow = now ?? DateTime.now();
-    final watched = movies.where((m) => m.isWatched).toList();
-
-    var totalWatches = 0;
-    var totalMinutes = 0;
-    var ratingSum = 0;
-    var ratedCount = 0;
-    final ratingCounts = {1: 0, 2: 0, 3: 0, 4: 0, 5: 0};
-
-    for (final m in watched) {
-      final watches = 1 + m.rewatchCount;
-      totalWatches += watches;
-      totalMinutes += (m.runtimeMinutes ?? 120) * watches;
-      final r = m.userRating;
-      if (r != null && r >= 1 && r <= 5) {
-        ratingCounts[r] = (ratingCounts[r] ?? 0) + 1;
-        ratingSum += r;
-        ratedCount++;
-      }
-    }
-
-    const monthNames = [
-      'Jan',
-      'Feb',
-      'Mar',
-      'Apr',
-      'May',
-      'Jun',
-      'Jul',
-      'Aug',
-      'Sep',
-      'Oct',
-      'Nov',
-      'Dec',
-    ];
-
-    final monthlyCounts = <MonthlyWatchCount>[];
-    final activeMonths = <String>{};
-    for (final m in watched) {
-      final dt = m.watchedAt ?? m.addedAt;
-      activeMonths.add('${dt.year}-${dt.month}');
-    }
-
-    for (var offset = 5; offset >= 0; offset--) {
-      final target = DateTime(referenceNow.year, referenceNow.month - offset, 1);
-      final count = watched.where((m) {
-        final dt = m.watchedAt ?? m.addedAt;
-        return dt.year == target.year && dt.month == target.month;
-      }).length;
-      monthlyCounts.add(
-        MonthlyWatchCount(label: monthNames[target.month - 1], count: count),
-      );
-    }
-
-    var streak = 0;
-    for (var offset = 0; offset < 24; offset++) {
-      final target = DateTime(referenceNow.year, referenceNow.month - offset, 1);
-      if (activeMonths.contains('${target.year}-${target.month}')) {
-        streak++;
-      } else if (offset > 0) {
-        break;
-      }
-    }
-
-    final topFavorites =
-        watched.where((m) => (m.userRating ?? 0) >= 4).toList()..sort(
-          (a, b) => (b.userRating ?? 0).compareTo(a.userRating ?? 0),
-        );
-
-    final mostRewatched = watched.where((m) => m.rewatchCount > 0).toList()
-      ..sort((a, b) => b.rewatchCount.compareTo(a.rewatchCount));
-
-    return CinemaStatsSummary(
-      totalWatched: watched.length,
-      totalWatchesWithRewatches: totalWatches,
-      totalHours: totalMinutes / 60,
-      averageRating: ratedCount > 0 ? ratingSum / ratedCount : null,
-      ratingCounts: ratingCounts,
-      monthlyCounts: monthlyCounts,
-      currentMonthStreak: streak,
-      topFavorites: topFavorites.take(10).toList(),
-      mostRewatched: mostRewatched.take(10).toList(),
-    );
-  }
-
-  final int totalWatched;
-  final int totalWatchesWithRewatches;
-  final double totalHours;
-  final double? averageRating;
-  final Map<int, int> ratingCounts;
-  final List<MonthlyWatchCount> monthlyCounts;
-  final int currentMonthStreak;
-  final List<WatchlistMovieModel> topFavorites;
-  final List<WatchlistMovieModel> mostRewatched;
-}
+export '../../data/models/cinema_stats_summary.dart';
 
 /// Cinema Stats / "Wrapped" screen (`/stats`).
 class CinemaStatsScreen extends StatelessWidget {
@@ -140,9 +23,7 @@ class CinemaStatsScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final watchlistState = context.watch<WatchlistCubit>().state;
     final reviewsCount = context.select<CommunityBloc, int>(
-      (b) => b.state.reviews
-          .where((r) => r.uid == b.currentUid)
-          .length,
+      (b) => b.state.reviews.where((r) => r.uid == b.currentUid).length,
     );
     final summary = CinemaStatsSummary.fromMovies(watchlistState.movies);
     final maxMonthly = summary.monthlyCounts.fold<int>(
@@ -219,22 +100,22 @@ class CinemaStatsScreen extends StatelessWidget {
                   ),
                   child: Row(
                     children: [
-                      _HeroStat(
+                      HeroStat(
                         label: 'Films',
                         value: '${summary.totalWatched}',
                         color: AppColors.pacificBlue,
                       ),
-                      _HeroStat(
+                      HeroStat(
                         label: 'Hours',
                         value: '${summary.totalHours.toStringAsFixed(1)}h',
                         color: AppColors.khakiBeige,
                       ),
-                      _HeroStat(
+                      HeroStat(
                         label: 'Streak',
                         value: '${summary.currentMonthStreak}m',
                         color: AppColors.softPeriwinkle,
                       ),
-                      _HeroStat(
+                      HeroStat(
                         label: 'Avg',
                         value: summary.averageRating != null
                             ? '★ ${summary.averageRating!.toStringAsFixed(1)}'
@@ -245,7 +126,7 @@ class CinemaStatsScreen extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 18),
-                _SectionCard(
+                SectionCard(
                   title: 'Last 6 Months',
                   child: SizedBox(
                     height: 132,
@@ -294,7 +175,7 @@ class CinemaStatsScreen extends StatelessWidget {
                   ),
                 ),
                 const SizedBox(height: 16),
-                _SectionCard(
+                SectionCard(
                   title: 'Rating Distribution',
                   child: Column(
                     children: [5, 4, 3, 2, 1].map((star) {
@@ -346,7 +227,7 @@ class CinemaStatsScreen extends StatelessWidget {
                 ),
                 if (summary.topFavorites.isNotEmpty) ...[
                   const SizedBox(height: 16),
-                  _SectionCard(
+                  SectionCard(
                     title: 'Top Rated Favorites',
                     child: SizedBox(
                       height: 136,
@@ -394,7 +275,7 @@ class CinemaStatsScreen extends StatelessWidget {
                 ],
                 if (summary.mostRewatched.isNotEmpty) ...[
                   const SizedBox(height: 16),
-                  _SectionCard(
+                  SectionCard(
                     title: 'Most Rewatched',
                     child: SizedBox(
                       height: 136,
@@ -444,75 +325,6 @@ class CinemaStatsScreen extends StatelessWidget {
             ),
           ),
         ),
-      ),
-    );
-  }
-}
-
-class _HeroStat extends StatelessWidget {
-  const _HeroStat({
-    required this.label,
-    required this.value,
-    required this.color,
-  });
-
-  final String label;
-  final String value;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) {
-    return Expanded(
-      child: Column(
-        children: [
-          Text(
-            value,
-            style: TextStyle(
-              color: color,
-              fontSize: 18,
-              fontWeight: FontWeight.w800,
-            ),
-          ),
-          const SizedBox(height: 2),
-          Text(
-            label,
-            style: const TextStyle(color: AppColors.textMuted, fontSize: 11.5),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _SectionCard extends StatelessWidget {
-  const _SectionCard({required this.title, required this.child});
-
-  final String title;
-  final Widget child;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(16),
-      decoration: BoxDecoration(
-        color: AppColors.surfaceCard,
-        borderRadius: BorderRadius.circular(18),
-        border: Border.all(color: AppColors.surfaceBorder),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Text(
-            title,
-            style: const TextStyle(
-              color: AppColors.khakiBeige,
-              fontSize: 15,
-              fontWeight: FontWeight.w700,
-            ),
-          ),
-          const SizedBox(height: 12),
-          child,
-        ],
       ),
     );
   }

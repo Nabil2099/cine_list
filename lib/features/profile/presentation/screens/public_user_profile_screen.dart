@@ -6,15 +6,17 @@ import '../../../../core/constants/app_constants.dart';
 import '../../../../core/routing/movie_details_route.dart';
 import '../../../../core/theme/app_colors.dart';
 import '../../../../core/widgets/auth_gate.dart';
+import '../../../../core/widgets/error_view.dart';
 import '../../../../shared/models/movie_summary.dart';
-import '../../../../shared/widgets/movie_poster.dart';
-import '../../../community/data/models/curated_list_model.dart';
-import '../../../community/data/models/movie_review_model.dart';
 import '../../../community/data/models/user_profile_model.dart';
 import '../../../community/presentation/bloc/community_bloc.dart';
 import '../../../community/presentation/widgets/follow_list_sheet.dart';
 import '../../../community/presentation/widgets/user_avatar_widget.dart';
 import '../../../watchlist/presentation/cubit/watchlist_cubit.dart';
+import '../widgets/public_list_card.dart';
+import '../widgets/public_review_tile.dart';
+import '../widgets/role_pill.dart';
+import '../widgets/stat_tile.dart';
 
 /// Full-screen public profile for viewing another CineList user.
 class PublicUserProfileScreen extends StatefulWidget {
@@ -40,6 +42,10 @@ class _PublicUserProfileScreenState extends State<PublicUserProfileScreen> {
   @override
   void initState() {
     super.initState();
+    _load();
+  }
+
+  void _load() {
     final bloc = context.read<CommunityBloc>();
     _loadFuture = Future.wait([
       bloc.fetchUserProfile(widget.uid),
@@ -71,6 +77,17 @@ class _PublicUserProfileScreenState extends State<PublicUserProfileScreen> {
     return FutureBuilder<List<dynamic>>(
       future: _loadFuture,
       builder: (context, snapshot) {
+        if (snapshot.hasError) {
+          return Scaffold(
+            appBar: AppBar(),
+            body: SingleChildScrollView(
+              child: ErrorView(
+                message: 'Could not load this profile.',
+                onRetry: () => setState(_load),
+              ),
+            ),
+          );
+        }
         final fetchedProfile = snapshot.data?[0] as UserProfileModel?;
         final cachedProfile = communityState.userProfilesByUid[widget.uid];
         final profile = fetchedProfile ?? cachedProfile;
@@ -174,18 +191,18 @@ class _PublicUserProfileScreenState extends State<PublicUserProfileScreen> {
                                 ),
                               ),
                               if (isAdmin)
-                                _RolePill(
+                                RolePill(
                                   label: 'Creator',
                                   color: AppColors.creatorEmerald,
                                   customIcon: const CreatorEmblemIcon(size: 13),
                                 )
                               else if (isModerator)
-                                const _RolePill(
+                                const RolePill(
                                   label: 'Moderator',
                                   color: AppColors.pacificBlue,
                                   icon: Icons.gavel_rounded,
                                 ),
-                              _RolePill(
+                              RolePill(
                                 label: tier.label,
                                 color: tier.color,
                                 icon: tier.icon,
@@ -327,25 +344,25 @@ class _PublicUserProfileScreenState extends State<PublicUserProfileScreen> {
                     // Stats Row
                     Row(
                       children: [
-                        _StatTile(
+                        StatTile(
                           value: '${userReviews.length}',
                           label: 'Reviews',
                           color: AppColors.pacificBlue,
                         ),
                         const SizedBox(width: 10),
-                        _StatTile(
+                        StatTile(
                           value: '${userLists.length}',
                           label: 'Lists',
                           color: AppColors.khakiBeige,
                         ),
                         const SizedBox(width: 10),
-                        _StatTile(
+                        StatTile(
                           value: '${profile?.followingUids.length ?? 0}',
                           label: 'Following',
                           color: AppColors.softPeriwinkle,
                         ),
                         const SizedBox(width: 10),
-                        _StatTile(
+                        StatTile(
                           value: avgRating != null
                               ? '★ ${avgRating.toStringAsFixed(1)}'
                               : '—',
@@ -365,7 +382,7 @@ class _PublicUserProfileScreenState extends State<PublicUserProfileScreen> {
                       ...userLists.map(
                         (list) => Padding(
                           padding: const EdgeInsets.only(bottom: 10),
-                          child: _PublicListCard(
+                          child: PublicListCard(
                             list: list,
                             onClone: () async {
                               final allowed = await AuthGate.requireAuth(
@@ -406,9 +423,8 @@ class _PublicUserProfileScreenState extends State<PublicUserProfileScreen> {
                     const SizedBox(height: 22),
                     Text(
                       'Recent Reviews',
-                      style: Theme.of(context).textTheme.titleMedium?.copyWith(
-                        fontWeight: FontWeight.w700,
-                      ),
+                      style: Theme.of(context).textTheme.titleMedium
+                          ?.copyWith(fontWeight: FontWeight.w700),
                     ),
                     const SizedBox(height: 10),
                     if (userReviews.isEmpty)
@@ -428,13 +444,14 @@ class _PublicUserProfileScreenState extends State<PublicUserProfileScreen> {
                       ...userReviews.map(
                         (review) => Padding(
                           padding: const EdgeInsets.only(bottom: 10),
-                          child: _PublicReviewTile(
+                          child: PublicReviewTile(
                             review: review,
                             onTap: () => MovieDetailsRoute.push(
                               context,
                               movieId: review.movieId,
                               initialMovie: MovieSummary(
                                 id: review.movieId,
+                                mediaType: review.mediaType,
                                 title: review.movieTitle,
                                 posterPath: review.posterPath,
                               ),
@@ -449,260 +466,6 @@ class _PublicUserProfileScreenState extends State<PublicUserProfileScreen> {
           ),
         );
       },
-    );
-  }
-}
-
-class _RolePill extends StatelessWidget {
-  const _RolePill({
-    required this.label,
-    required this.color,
-    this.icon,
-    this.customIcon,
-  });
-
-  final String label;
-  final Color color;
-  final IconData? icon;
-  final Widget? customIcon;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 3),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.16),
-        borderRadius: BorderRadius.circular(999),
-        border: Border.all(color: color.withValues(alpha: 0.55)),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (customIcon != null)
-            customIcon!
-          else if (icon != null)
-            Icon(icon, size: 13, color: color),
-          const SizedBox(width: 4),
-          Text(
-            label,
-            style: TextStyle(
-              color: color,
-              fontSize: 11.5,
-              fontWeight: FontWeight.w800,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _StatTile extends StatelessWidget {
-  const _StatTile({
-    required this.value,
-    required this.label,
-    required this.color,
-  });
-
-  final String value;
-  final String label;
-  final Color color;
-
-  @override
-  Widget build(BuildContext context) {
-    return Expanded(
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 6),
-        decoration: BoxDecoration(
-          color: AppColors.surfaceCard,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: AppColors.surfaceBorder),
-        ),
-        child: Column(
-          children: [
-            Text(
-              value,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: TextStyle(
-                color: color,
-                fontSize: 16,
-                fontWeight: FontWeight.w800,
-              ),
-            ),
-            const SizedBox(height: 2),
-            Text(
-              label,
-              style: const TextStyle(color: AppColors.textMuted, fontSize: 11),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _PublicListCard extends StatelessWidget {
-  const _PublicListCard({
-    required this.list,
-    required this.onClone,
-    required this.onOpenMovie,
-  });
-
-  final CuratedListModel list;
-  final VoidCallback onClone;
-  final ValueChanged<CuratedListMovie> onOpenMovie;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: AppColors.surfaceCard,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: AppColors.surfaceBorder),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Expanded(
-                child: Text(
-                  '${list.title} (${list.movies.length})',
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(
-                    color: AppColors.khakiBeige,
-                    fontSize: 14.5,
-                    fontWeight: FontWeight.w700,
-                  ),
-                ),
-              ),
-              OutlinedButton.icon(
-                onPressed: onClone,
-                style: OutlinedButton.styleFrom(
-                  foregroundColor: AppColors.softPeriwinkle,
-                  side: BorderSide(
-                    color: AppColors.softPeriwinkle.withValues(alpha: 0.45),
-                  ),
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 4,
-                  ),
-                  minimumSize: Size.zero,
-                  tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                ),
-                icon: const Icon(Icons.copy_all_rounded, size: 14),
-                label: const Text('Clone', style: TextStyle(fontSize: 11.5)),
-              ),
-            ],
-          ),
-          const SizedBox(height: 10),
-          SizedBox(
-            height: 82,
-            child: ListView.separated(
-              scrollDirection: Axis.horizontal,
-              itemCount: list.movies.length,
-              separatorBuilder: (_, _) => const SizedBox(width: 8),
-              itemBuilder: (context, idx) {
-                final m = list.movies[idx];
-                return InkWell(
-                  onTap: () => onOpenMovie(m),
-                  borderRadius: BorderRadius.circular(8),
-                  child: MoviePoster(
-                    posterPath: m.posterPath,
-                    width: 54,
-                    height: 82,
-                    borderRadius: 8,
-                  ),
-                );
-              },
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _PublicReviewTile extends StatelessWidget {
-  const _PublicReviewTile({required this.review, required this.onTap});
-
-  final MovieReviewModel review;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return InkWell(
-      onTap: onTap,
-      borderRadius: BorderRadius.circular(14),
-      child: Container(
-        padding: const EdgeInsets.all(12),
-        decoration: BoxDecoration(
-          color: AppColors.surfaceCard,
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: AppColors.surfaceBorder),
-        ),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            MoviePoster(
-              posterPath: review.posterPath,
-              width: 48,
-              height: 70,
-              borderRadius: 8,
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          review.movieTitle,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            color: AppColors.textPrimary,
-                            fontSize: 14,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ),
-                      Text(
-                        '★ ${review.rating}/5',
-                        style: const TextStyle(
-                          color: AppColors.starAmber,
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w700,
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 5),
-                  Text(
-                    review.hasSpoilers
-                        ? 'Contains spoilers · Tap to open movie'
-                        : review.comment,
-                    maxLines: 3,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: review.hasSpoilers
-                          ? AppColors.khakiBeige
-                          : AppColors.textSecondary,
-                      fontSize: 12.5,
-                      height: 1.35,
-                    ),
-                  ),
-                ],
-              ),
-            ),
-          ],
-        ),
-      ),
     );
   }
 }

@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:bloc_test/bloc_test.dart';
 import 'package:cine_list/core/error/app_exception.dart';
 import 'package:cine_list/core/storage/preferences_service.dart';
@@ -36,10 +38,46 @@ void main() {
   setUp(() {
     repository = MockAiChatRepository();
     preferencesService = MockPreferencesService();
-    when(() => preferencesService.loadAiChatHistory()).thenReturn(const []);
+    when(() => preferencesService.loadAiChatHistory('alice'))
+        .thenReturn(const []);
+    when(() => preferencesService.saveAiChatHistory('alice', any()))
+        .thenAnswer((_) async {});
+  });
+
+  test('switching accounts cancels an active reply and guests never persist history', () async {
+    final chunks = StreamController<String>();
+    when(() => preferencesService.loadAiChatHistory('bob')).thenReturn([]);
     when(
-      () => preferencesService.saveAiChatHistory(any()),
-    ).thenAnswer((_) async {});
+      () => repository.streamMessage(
+        history: any(named: 'history'),
+        context: aiContext,
+      ),
+    ).thenAnswer((_) => chunks.stream);
+    final cubit = AiChatCubit(
+      repository,
+      preferencesService: preferencesService,
+    )..bindUser('alice');
+    final pending = cubit.sendMessage('private', context: aiContext);
+    await Future<void>.delayed(Duration.zero);
+    expect(cubit.state.isSending, isTrue);
+    cubit.bindUser('bob');
+    await pending.timeout(const Duration(seconds: 1));
+    chunks.add('late');
+    await chunks.close();
+    expect(cubit.state.messages, isEmpty);
+    cubit.bindUser(null);
+    when(
+      () => repository.streamMessage(
+        history: any(named: 'history'),
+        context: aiContext,
+      ),
+    ).thenAnswer((_) => Stream.value('guest reply'));
+    await cubit.sendMessage('guest', context: aiContext);
+    expect(cubit.state.messages, hasLength(2));
+    verifyNever(() => preferencesService.saveAiChatHistory(any(), any()));
+    cubit.bindUser('bob');
+    expect(cubit.state.messages, isEmpty);
+    await cubit.close();
   });
 
   group('AiChatCubit', () {
@@ -57,10 +95,8 @@ void main() {
             'or **The Martian (2015)**.',
           ]),
         );
-        return AiChatCubit(
-          repository,
-          preferencesService: preferencesService,
-        );
+        return AiChatCubit(repository, preferencesService: preferencesService)
+          ..bindUser('alice');
       },
       act: (cubit) => cubit.sendMessage(
         'Recommend something like Interstellar',
@@ -82,7 +118,8 @@ void main() {
             context: aiContext,
           ),
         ).called(1);
-        verify(() => preferencesService.saveAiChatHistory(any())).called(1);
+        verify(() => preferencesService.saveAiChatHistory('alice', any()))
+            .called(1);
       },
     );
 
@@ -99,10 +136,8 @@ void main() {
             const NetworkException('Gemini API key is not configured.'),
           ),
         );
-        return AiChatCubit(
-          repository,
-          preferencesService: preferencesService,
-        );
+        return AiChatCubit(repository, preferencesService: preferencesService)
+          ..bindUser('alice');
       },
       act: (cubit) => cubit.sendMessage('Hi', context: aiContext),
       verify: (cubit) {
@@ -116,26 +151,31 @@ void main() {
       },
     );
 
-    test('loads persisted history on init and clears it on clearChat', () async {
-      final savedMsg = ChatMessageModel(
-        id: 'm1',
-        text: 'Hello',
-        isUser: true,
-        timestamp: DateTime(2026, 1, 1),
-      );
-      when(() => preferencesService.loadAiChatHistory()).thenReturn([savedMsg]);
+    test(
+      'loads persisted history on init and clears it on clearChat',
+      () async {
+        final savedMsg = ChatMessageModel(
+          id: 'm1',
+          text: 'Hello',
+          isUser: true,
+          timestamp: DateTime(2026, 1, 1),
+        );
+        when(() => preferencesService.loadAiChatHistory('alice'))
+            .thenReturn([savedMsg]);
 
-      final cubit = AiChatCubit(
-        repository,
-        preferencesService: preferencesService,
-      );
-      expect(cubit.state.messages, [savedMsg]);
+        final cubit = AiChatCubit(
+          repository,
+          preferencesService: preferencesService,
+        )..bindUser('alice');
+        expect(cubit.state.messages, [savedMsg]);
 
-      await cubit.clearChat();
-      expect(cubit.state.messages, isEmpty);
-      verify(() => preferencesService.saveAiChatHistory(const [])).called(1);
-      await cubit.close();
-    });
+        await cubit.clearChat();
+        expect(cubit.state.messages, isEmpty);
+        verify(() => preferencesService.saveAiChatHistory('alice', const []))
+            .called(1);
+        await cubit.close();
+      },
+    );
 
     test('ChatMessageModel serializes toMap and fromMap accurately', () {
       final msg = ChatMessageModel(
@@ -162,10 +202,8 @@ void main() {
         ).thenAnswer(
           (_) => Stream.value('I spotted **Blade Runner 2049 (2017)**!'),
         );
-        return AiChatCubit(
-          repository,
-          preferencesService: preferencesService,
-        );
+        return AiChatCubit(repository, preferencesService: preferencesService)
+          ..bindUser('alice');
       },
       act: (cubit) => cubit.sendMessage(
         '',

@@ -140,10 +140,7 @@ class AiChatRepository {
         parts.add({'text': m.text});
       }
       if (parts.isNotEmpty) {
-        contents.add({
-          'role': m.isUser ? 'user' : 'model',
-          'parts': parts,
-        });
+        contents.add({'role': m.isUser ? 'user' : 'model', 'parts': parts});
       }
     }
 
@@ -323,8 +320,7 @@ class AiChatRepository {
         'systemInstruction': {
           'parts': [
             {
-              'text':
-                  'You are CineList\'s Cinema DNA Profiler. Return strictly valid JSON with no markdown fences or extra commentary.',
+              'text': 'You are CineList\'s Cinema DNA Profiler. Return strictly valid JSON with no markdown fences or extra commentary.',
             },
           ],
         },
@@ -400,9 +396,7 @@ class AiChatRepository {
       archetype: (archetype != null && archetype.isNotEmpty)
           ? archetype
           : 'The Eclectic Cinephile',
-      tagline: (tagline != null && tagline.isNotEmpty)
-          ? tagline
-          : 'You gravitate toward memorable storytelling and bold visual worlds.',
+      tagline: (tagline != null && tagline.isNotEmpty) ? tagline : 'You gravitate toward memorable storytelling and bold visual worlds.',
       traits: traits.take(4).toList(),
       blindSpots: blindSpots.take(5).toList(),
       totalMovies: watchlist.length,
@@ -458,14 +452,12 @@ class AiChatRepository {
 
   String _buildSystemInstruction(AiChatContext context) {
     final watchlist = context.watchlist;
-    final upNext = watchlist
-        .where((m) => !m.isWatched && m.isUpNext)
-        .toList();
+    final upNext = watchlist.where((m) => !m.isWatched && m.isUpNext).toList();
     final wantToWatch = watchlist
         .where((m) => !m.isWatched && !m.isUpNext)
         .toList();
     final watched = watchlist.where((m) => m.isWatched).toList();
-    final byId = {for (final m in watchlist) m.movieId: m.title};
+    final byId = {for (final m in watchlist) m.mediaKey: m.title};
 
     String formatMovies(List<WatchlistMovieModel> items) {
       if (items.isEmpty) return 'None';
@@ -502,7 +494,7 @@ class AiChatRepository {
     final challenge = context.activeChallenge;
     final challengeSection = challenge == null
         ? 'None'
-        : '${challenge.title}: "${challenge.movieTitle}" (+${challenge.bonusPoints} Rep) — ${challenge.prompt}';
+        : '${challenge.title}: "${challenge.movieTitle}" — ${challenge.prompt}';
 
     final followedSection = context.followedReviews.isEmpty
         ? 'None'

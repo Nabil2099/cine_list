@@ -108,6 +108,8 @@ class WatchlistMovieModel extends Equatable {
   final bool isUpNext;
   final int rewatchCount;
   final MediaType mediaType;
+  MediaIdentity get identity => (id: movieId, type: mediaType);
+  int get mediaKey => identity.localKey;
 
   bool get isWatched => status == WatchlistFilterStatus.watched;
 
@@ -157,6 +159,7 @@ class WatchlistMovieModel extends Equatable {
   }) {
     return WatchlistMovieModel(
       movieId: movieId,
+      mediaType: mediaType,
       title: title,
       posterPath: posterPath,
       backdropPath: backdropPath,
@@ -183,6 +186,7 @@ class WatchlistMovieModel extends Equatable {
   @override
   List<Object?> get props => [
     movieId,
+    mediaType,
     title,
     posterPath,
     backdropPath,

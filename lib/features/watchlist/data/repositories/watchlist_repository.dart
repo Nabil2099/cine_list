@@ -2,6 +2,7 @@ import 'package:cloud_firestore/cloud_firestore.dart';
 
 import '../../../../core/constants/app_constants.dart';
 import '../../../../core/error/app_exception.dart';
+import '../../../../shared/models/movie_summary.dart';
 import '../models/watchlist_collection_model.dart';
 import '../models/watchlist_movie_model.dart';
 
@@ -94,19 +95,69 @@ class WatchlistRepository {
   Stream<List<WatchlistMovieModel>> watchWatchlist(String uid) {
     return _watchlistRef(uid)
         .orderBy('addedAt', descending: true)
-        .snapshots()
-        .map(
-          (snapshot) => snapshot.docs
-              .map((doc) => WatchlistMovieModel.fromMap(doc.data()))
-              .where((item) => item.movieId > 0)
-              .toList(),
-        );
+        .snapshots(includeMetadataChanges: true)
+        .asyncMap((snapshot) async {
+          final movies = <int, WatchlistMovieModel>{};
+          for (final doc in snapshot.docs) {
+            final item = WatchlistMovieModel.fromMap(doc.data());
+            if (item.movieId <= 0) continue;
+            if (doc.id == item.identity.documentId) {
+              movies[item.mediaKey] = item;
+            } else if (item.mediaType == MediaType.tv &&
+                doc.id == item.movieId.toString()) {
+              // Only migrate explicitly typed legacy TV entries. Never infer a
+              // type from a title or overwrite an existing destination.
+              movies.putIfAbsent(item.mediaKey, () => item);
+              if (!snapshot.metadata.isFromCache) {
+                await _moveLegacyTv(uid, doc.reference, item);
+              }
+            }
+          }
+          return movies.values.toList();
+        });
+  }
+
+  Future<void> _moveLegacyTv(
+    String uid,
+    DocumentReference<Map<String, dynamic>> source,
+    WatchlistMovieModel item,
+  ) async {
+    final target = _watchlistRef(uid).doc(item.identity.documentId);
+    final collections = await _collectionsRef(uid)
+        .where('movieIds', arrayContains: item.movieId)
+        .get();
+    await _firestore.runTransaction((tx) async {
+      final original = (await tx.get(source)).data();
+      if (original == null ||
+          original['mediaType'] != 'tv' ||
+          original['movieId'] != item.movieId) {
+        return;
+      }
+      if ((await tx.get(target)).exists) return;
+      final refs = <DocumentReference<Map<String, dynamic>>, List<int>>{};
+      for (final doc in collections.docs) {
+        final data = (await tx.get(doc.reference)).data();
+        if (data == null) continue;
+        final ids = WatchlistCollectionModel.fromMap(doc.id, data).movieIds;
+        if (ids.contains(item.movieId)) {
+          refs[doc.reference] = ids
+              .map((id) => id == item.movieId ? item.mediaKey : id)
+              .toSet()
+              .toList();
+        }
+      }
+      tx.set(target, original);
+      for (final entry in refs.entries) {
+        tx.update(entry.key, {'movieIds': entry.value});
+      }
+      tx.delete(source);
+    });
   }
 
   Future<void> saveMovie(String uid, WatchlistMovieModel movie) async {
     try {
       await _watchlistRef(uid)
-          .doc(movie.movieId.toString())
+          .doc(movie.identity.documentId)
           .set(movie.toFirestoreMap());
     } on FirebaseException catch (e) {
       throw WatchlistException(_mapFirestoreError(e), code: e.code);
@@ -130,7 +181,9 @@ class WatchlistRepository {
       if (status == WatchlistFilterStatus.watched) {
         updateData['isUpNext'] = false;
       }
-      await _watchlistRef(uid).doc(movieId.toString()).update(updateData);
+      await _watchlistRef(uid)
+          .doc(mediaFromKey(movieId).documentId)
+          .update(updateData);
     } on FirebaseException catch (e) {
       throw WatchlistException(_mapFirestoreError(e), code: e.code);
     } catch (_) {
@@ -158,7 +211,9 @@ class WatchlistRepository {
       if (runtimeMinutes != null) {
         updateData['runtimeMinutes'] = runtimeMinutes;
       }
-      await _watchlistRef(uid).doc(movieId.toString()).update(updateData);
+      await _watchlistRef(uid)
+          .doc(mediaFromKey(movieId).documentId)
+          .update(updateData);
     } on FirebaseException catch (e) {
       throw WatchlistException(_mapFirestoreError(e), code: e.code);
     } catch (_) {
@@ -172,9 +227,9 @@ class WatchlistRepository {
     required bool isUpNext,
   }) async {
     try {
-      await _watchlistRef(uid).doc(movieId.toString()).update({
-        'isUpNext': isUpNext,
-      });
+      await _watchlistRef(uid)
+          .doc(mediaFromKey(movieId).documentId)
+          .update({'isUpNext': isUpNext});
     } on FirebaseException catch (e) {
       throw WatchlistException(_mapFirestoreError(e), code: e.code);
     } catch (_) {
@@ -188,7 +243,7 @@ class WatchlistRepository {
     required int nextCount,
   }) async {
     try {
-      await _watchlistRef(uid).doc(movieId.toString()).update({
+      await _watchlistRef(uid).doc(mediaFromKey(movieId).documentId).update({
         'rewatchCount': nextCount,
         'watchedAt': Timestamp.fromDate(DateTime.now()),
       });
@@ -217,7 +272,7 @@ class WatchlistRepository {
       batch.set(collectionDoc, collection.toFirestoreMap());
 
       for (final movie in moviesToSave) {
-        final movieDoc = _watchlistRef(uid).doc(movie.movieId.toString());
+        final movieDoc = _watchlistRef(uid).doc(movie.identity.documentId);
         batch.set(movieDoc, movie.toFirestoreMap());
       }
 
@@ -237,7 +292,7 @@ class WatchlistRepository {
     String? userNote,
   }) async {
     try {
-      await _watchlistRef(uid).doc(movieId.toString()).update({
+      await _watchlistRef(uid).doc(mediaFromKey(movieId).documentId).update({
         'userRating': userRating,
         'userNote': userNote?.trim().isNotEmpty == true
             ? userNote!.trim()
@@ -252,7 +307,7 @@ class WatchlistRepository {
 
   Future<void> removeMovie({required String uid, required int movieId}) async {
     try {
-      await _watchlistRef(uid).doc(movieId.toString()).delete();
+      await _watchlistRef(uid).doc(mediaFromKey(movieId).documentId).delete();
     } on FirebaseException catch (e) {
       throw WatchlistException(_mapFirestoreError(e), code: e.code);
     } catch (_) {

@@ -38,8 +38,8 @@ class PreferencesService {
     await _box.put(AppConstants.compactGridKey, enabled);
   }
 
-  List<ChatMessageModel> loadAiChatHistory() {
-    final raw = _box.get(AppConstants.aiChatHistoryKey);
+  List<ChatMessageModel> loadAiChatHistory(String uid) {
+    final raw = _box.get('${AppConstants.aiChatHistoryKey}:$uid');
     if (raw is! String || raw.isEmpty) return const [];
     try {
       final decoded = jsonDecode(raw);
@@ -54,7 +54,10 @@ class PreferencesService {
     }
   }
 
-  Future<void> saveAiChatHistory(List<ChatMessageModel> messages) async {
+  Future<void> saveAiChatHistory(
+    String uid,
+    List<ChatMessageModel> messages,
+  ) async {
     final toSave = messages
         .where((m) => !m.isError && m.text.trim().isNotEmpty)
         .toList();
@@ -62,7 +65,7 @@ class PreferencesService {
         ? toSave.sublist(toSave.length - 40)
         : toSave;
     await _box.put(
-      AppConstants.aiChatHistoryKey,
+      '${AppConstants.aiChatHistoryKey}:$uid',
       jsonEncode(trimmed.map((m) => m.toMap()).toList()),
     );
   }
